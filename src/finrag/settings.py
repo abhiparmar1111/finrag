@@ -1,0 +1,33 @@
+"""Application settings loaded from environment variables and the .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration for FinRAG.
+
+    Each field reads an environment variable named FINRAG_<FIELD_NAME>,
+    for example llm_model reads FINRAG_LLM_MODEL.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_prefix="FINRAG_",
+        extra="ignore",
+    )
+
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_api_key: SecretStr
+    llm_model: str = ""
+    data_dir: Path = Path("data")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the application settings, built once and reused."""
+    return Settings()
