@@ -1,0 +1,58 @@
+[project]
+name = "finrag"
+version = "0.1.0"
+description = "Table-aware retrieval-augmented QA over SEC filings, evaluated on FinanceBench."
+readme = "README.md"
+authors = [
+    { name = "Abhayrajsinh Parmar", email = "abhayparmar583@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "fastembed>=0.9.1",
+    "httpx>=0.28.1",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pymupdf>=2.1",
+    "python-dotenv>=1.2.4",
+    "qdrant-client>=1.20.0",
+    "uvicorn>=0.54.0",
+]
+license = "MIT"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/W: style errors, F: pyflakes (unused imports, undefined names), I: import sorting,
+# B: bugbear (likely bugs), UP: modern Python syntax, SIM: simplifications,
+# N: naming conventions, RUF: ruff-specific checks
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = ["integration: needs the built index or network access"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "scripts"]
+disallow_untyped_defs = true     # every function in src/ must have type hints
+warn_unused_ignores = true
+ignore_missing_imports = true    # some libraries ship without type stubs
+plugins = ["pydantic.mypy"]
