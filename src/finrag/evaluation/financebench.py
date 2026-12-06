@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
+
+from finrag.jsonl import read_jsonl
 
 
 class Evidence(BaseModel):
@@ -47,20 +49,6 @@ class DocumentInfo(BaseModel):
     doc_type: str
     doc_period: int
     doc_link: str
-
-
-def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> list[ModelT]:
-    """Read a JSONL file, validating each non-empty line as `model`."""
-    records: list[ModelT] = []
-    with path.open(encoding="utf-8") as file:
-        for line_no, line in enumerate(file, start=1):
-            if not line.strip():
-                continue
-            try:
-                records.append(model.model_validate_json(line))
-            except ValidationError as exc:
-                raise ValueError(f"{path}:{line_no}: invalid {model.__name__} record") from exc
-    return records
 
 
 def load_questions(path: Path) -> list[Question]:
