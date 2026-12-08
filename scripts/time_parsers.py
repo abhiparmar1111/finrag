@@ -8,14 +8,8 @@ import time
 from pathlib import Path
 
 import pymupdf
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import (
-    PdfPipelineOptions,
-    TableFormerMode,
-    TableStructureOptions,
-)
-from docling.document_converter import DocumentConverter, PdfFormatOption
 
+from finrag.ingest.pdf_tables import build_converter
 from finrag.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -32,19 +26,6 @@ def time_pymupdf(pdf_path: Path) -> int:
     elapsed = time.perf_counter() - start
     logger.info("pymupdf: %d pages in %.2fs", len(pages), elapsed)
     return len(pages)
-
-
-def build_converter(fast: bool = False) -> DocumentConverter:
-    """Docling for digital PDFs: TableFormer table structure, OCR off, optional FAST mode."""
-    mode = TableFormerMode.FAST if fast else TableFormerMode.ACCURATE
-    options = PdfPipelineOptions(
-        do_ocr=False,
-        do_table_structure=True,
-        table_structure_options=TableStructureOptions(mode=mode),
-    )
-    return DocumentConverter(
-        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
-    )
 
 
 def time_docling(pdf_path: Path, n_pages: int) -> None:
