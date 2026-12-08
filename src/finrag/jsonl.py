@@ -29,3 +29,12 @@ def append_jsonl(path: Path, records: Iterable[BaseModel]) -> int:
             file.write(record.model_dump_json() + "\n")
             count += 1
     return count
+
+
+def write_jsonl(path: Path, records: Iterable[BaseModel]) -> int:
+    """Write records to `path` atomically via a .part file. Return how many were written."""
+    tmp = path.with_name(path.name + ".part")
+    tmp.unlink(missing_ok=True)
+    count = append_jsonl(tmp, records)
+    tmp.replace(path)
+    return count
