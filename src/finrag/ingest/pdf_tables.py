@@ -19,6 +19,13 @@ logger = logging.getLogger(__name__)
 
 LOW_OVERLAP = 0.5
 
+BATCH_PAGE = 50
+
+
+def page_batches(n_pages: int, size: int = BATCH_PAGE) -> list[tuple[int, int]]:
+    """1-based inclusive page ranges covering pages 1..n_pages (Docling's page_range form)."""
+    return [(start, min(start + size - 1, n_pages)) for start in range(1, n_pages + 1, size)]
+
 
 def build_converter(fast: bool = False) -> "DocumentConverter":
     """Docling with TableFormer and OCR off. Production uses ACCURATE (ADR 0003);
@@ -87,25 +94,28 @@ def combine(out_dir: Path, output: Path) -> list[TableBlock]:
 
 
 def parse_tables(pdf_path: Path, converter: "DocumentConverter") -> list[TableBlock]:
-    """All tables in one PDF as TableBlocks, in document order."""
-    result = converter.convert(pdf_path)
+    """All tables in one PDF, converted in page batches so memory stays bounded."""
     pages = page_tokens(pdf_path)
     blocks: list[TableBlock] = []
-    for index, table in enumerate(result.document.tables):
-        if not table.prov:
-            logger.warning("%s: table %d has no page information; skipped", pdf_path.stem, index)
-            continue
-        blocks.append(
-            to_block(
-                doc_name=pdf_path.stem,
-                table_index=index,
-                page_no=table.prov[0].page_no,
-                markdown=table.export_to_markdown(doc=result.document),
-                n_rows=table.data.num_rows,
-                n_cols=table.data.num_cols,
-                pages=pages,
+    for first, last in page_batches(len(pages)):
+        result = converter.convert(pdf_path, page_range=(first, last))
+        for table in result.document.tables:
+            if not table.prov:
+                logger.warning(
+                    "%s: a table on pages %d-%d has no page; skipped", pdf_path.stem, first, last
+                )
+                continue
+            blocks.append(
+                to_block(
+                    doc_name=pdf_path.stem,
+                    table_index=len(blocks),
+                    page_no=table.prov[0].page_no,
+                    markdown=table.export_to_markdown(doc=result.document),
+                    n_rows=table.data.num_rows,
+                    n_cols=table.data.num_cols,
+                    pages=pages,
+                )
             )
-        )
     return blocks
 
 

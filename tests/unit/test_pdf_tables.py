@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from finrag.ingest.pdf_tables import combine, pending, to_block
+from finrag.ingest.pdf_tables import combine, page_batches, pending, to_block
 from finrag.jsonl import write_jsonl
 
 
@@ -50,3 +50,16 @@ def test_combine_includes_zero_table_filings(tmp_path: Path) -> None:
 
     assert blocks == [block]
     assert (out_dir / "B.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    ("n_pages", "expected"),
+    [
+        (120, [(1, 50), (51, 100), (101, 120)]),
+        (50, [(1, 50)]),
+        (1, [(1, 1)]),
+        (0, []),
+    ],
+)
+def test_page_batches_cover_every_page_once(n_pages: int, expected: list[tuple[int, int]]) -> None:
+    assert page_batches(n_pages, size=50) == expected
