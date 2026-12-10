@@ -2,7 +2,8 @@
 
 import pytest
 
-from finrag.evaluation.validate_data import EvidenceCheck, overlap, score_at, tokenize
+from finrag.evaluation.validate_data import EvidenceCheck, score_at
+from finrag.text import overlap, tokenize
 
 
 def make_check(prev: float, same: float, next_: float) -> EvidenceCheck:

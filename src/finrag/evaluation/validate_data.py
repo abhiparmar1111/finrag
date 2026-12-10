@@ -2,7 +2,6 @@
 
 import csv
 import logging
-import re
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,24 +11,12 @@ import pymupdf
 from finrag.evaluation.download import QUESTIONS_FILE
 from finrag.evaluation.financebench import load_questions
 from finrag.settings import get_settings
+from finrag.text import overlap, tokenize
 
 logger = logging.getLogger(__name__)
 
-TOKEN_RE = re.compile(r"[a-z0-9]+")
 MIN_OVERLAP = 0.5
 OUTPUT_PATH = Path("results/data_validation.csv")
-
-
-def tokenize(text: str) -> set[str]:
-    """Lowercase word and number tokens, ignoring punctuation and whitespace."""
-    return set(TOKEN_RE.findall(text.lower()))
-
-
-def overlap(evidence: set[str], page: set[str]) -> float:
-    """Share of evidence tokens that also appear on the page, from 0.0 to 1.0."""
-    if not evidence:
-        return 0.0
-    return len(evidence & page) / len(evidence)
 
 
 def load_page_tokens(pdf_path: Path) -> list[set[str]]:
