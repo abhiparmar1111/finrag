@@ -63,3 +63,12 @@ def test_combine_includes_zero_table_filings(tmp_path: Path) -> None:
 )
 def test_page_batches_cover_every_page_once(n_pages: int, expected: list[tuple[int, int]]) -> None:
     assert page_batches(n_pages, size=50) == expected
+
+
+def test_combine_drops_empty_tables(tmp_path: Path) -> None:
+    out_dir = tmp_path / "tables"
+    real = to_block("A", 0, page_no=1, markdown="| x |", n_rows=1, n_cols=1, pages=[{"x"}])
+    empty = to_block("A", 1, page_no=1, markdown="", n_rows=0, n_cols=0, pages=[{"x"}])
+    write_jsonl(out_dir / "A.jsonl", [real, empty])
+
+    assert combine(out_dir, tmp_path / "tables.jsonl") == [real]

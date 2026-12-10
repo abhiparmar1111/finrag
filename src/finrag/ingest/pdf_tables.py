@@ -85,12 +85,16 @@ def pending(pdf_paths: list[Path], out_dir: Path) -> list[Path]:
 
 
 def combine(out_dir: Path, output: Path) -> list[TableBlock]:
-    """Concatenate every per-filing file, in name order, into `output` (atomic)."""
+    """Concatenate every per-filing file, in name order, into `output` (atomic).dropping
+    tables Docling detected but extracted no cells from."""
     blocks = [
         block for path in sorted(out_dir.glob("*.jsonl")) for block in read_jsonl(path, TableBlock)
     ]
-    write_jsonl(output, blocks)
-    return blocks
+    kept = [block for block in blocks if block.markdown.strip()]
+    if dropped := len(blocks) - len(kept):
+        logger.info("dropped % empty tables (detected, but no cells etracted)", dropped)
+    write_jsonl(output, kept)
+    return kept
 
 
 def parse_tables(pdf_path: Path, converter: "DocumentConverter") -> list[TableBlock]:
