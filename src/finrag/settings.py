@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr
     llm_model: str = ""
     data_dir: Path = Path("data")
+
+    embed_model: str = "BAAI/bge-small-en-v1.5"
+    chunk_tokens: int = Field(default=400, gt=0)
+    chunk_overlap: int = Field(default=60, ge=0)
 
 
 @lru_cache

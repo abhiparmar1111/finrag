@@ -1,6 +1,10 @@
 """Data contracts passed between FinRAG pipeline stages."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
+
+ChunkKind = Literal["text", "table"]
 
 
 class PageText(BaseModel):
@@ -27,3 +31,17 @@ class TableBlock(BaseModel):
     page_overlap: float = Field(
         ge=0.0, le=1.0, description="Token overlap with PyMuPDF text on `page`"
     )
+
+
+class Chunk(BaseModel):
+    """One retrievable unit: a window of page text or (part of) a table, on one page."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_id: str = Field(description="Deterministic UUID from doc, kind, page and position")
+    doc_name: str
+    company: str
+    page: int = Field(ge=0, description="0-based page index (ADR 0001)")
+    kind: ChunkKind
+    text: str
+    n_tokens: int = Field(gt=0)
