@@ -2,7 +2,7 @@
 
 import pytest
 
-from finrag.ingest.chunking import make_chunk_id, split_table_rows, token_windows
+from finrag.ingest.chunking import compact_markdown, make_chunk_id, split_table_rows, token_windows
 
 
 @pytest.mark.parametrize(
@@ -12,7 +12,8 @@ from finrag.ingest.chunking import make_chunk_id, split_table_rows, token_window
         (3, 4, 1, [(0, 3)]),
         (4, 4, 1, [(0, 4)]),
         (10, 4, 1, [(0, 4), (3, 7), (6, 10)]),
-        (10, 4, 0, [(0, 4), (4, 8), (8, 10)]),
+        (10, 4, 0, [(0, 4), (4, 8), (6, 10)]),
+        (5, 4, 1, [(0, 4), (1, 5)]),
     ],
 )
 def test_token_windows(
@@ -64,3 +65,9 @@ def test_oversized_single_row_is_its_own_piece() -> None:
 
     assert any(big_row in p for p in pieces)
     assert sum(big_row in p for p in pieces) == 1
+
+
+def test_compact_markdown_removes_padding_keeps_cells() -> None:
+    padded = "| Item      | 2018    |\n|-----------|---------|\n| Capex     | (1,577) |"
+
+    assert compact_markdown(padded) == "| Item | 2018 |\n|---|---|\n| Capex | (1,577) |"

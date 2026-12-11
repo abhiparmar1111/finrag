@@ -1,6 +1,7 @@
 """Split page text and tables into page-bounded chunks for indexing."""
 
 import logging
+import re
 import statistics as st
 import time
 import uuid
@@ -19,6 +20,19 @@ logger = logging.getLogger(__name__)
 
 CHUNK_NAMESPACE = uuid.UUID("5f0c6f1e-6a4b-4c1e-9a53-3f3c3b0c2a10")
 
+SEPARATOR_LINE = re.compile(r"^\|(\s*:?-+:?\s*\|)+$")
+MULTI_SPACE = re.compile(r" {2,}")
+
+
+def compact_markdown(markdown: str) -> str:
+    """Remove alignment padding from a Markdown table: minimal separator, single spaces."""
+    lines = []
+    for line in markdown.splitlines():
+        if SEPARATOR_LINE.match(line):
+            line = "|" + "---|" * (line.count("|") - 1)
+        lines.append(MULTI_SPACE.sub(" ", line))
+    return "\n".join(lines)
+
 
 def make_chunk_id(doc_name: str, kind: str, page: int, position: int | str) -> str:
     """Same inputs always give the same UUID, so re-indexing overwrites instead of duplicating."""
@@ -26,17 +40,18 @@ def make_chunk_id(doc_name: str, kind: str, page: int, position: int | str) -> s
 
 
 def token_windows(n_tokens: int, size: int, overlap: int) -> list[tuple[int, int]]:
-    """(start, end) token positions, end exclusive, of overlapping windows covering n_tokens."""
+    """(start, end) token positions, end exclusive, of overlapping windows covering n_tokens.
+    The last window is end-aligned (full size when possible) to avoid tiny tail chunks."""
     if not 0 <= overlap < size:
         raise ValueError(f"need 0 <= overlap < size, got overlap={overlap}, size={size}")
+    if n_tokens <= size:
+        return [(0, n_tokens)] if n_tokens else []
     windows: list[tuple[int, int]] = []
     start = 0
-    while start < n_tokens:
-        end = min(start + size, n_tokens)
-        windows.append((start, end))
-        if end == n_tokens:
-            break
+    while start + size < n_tokens:
+        windows.append((start, start + size))
         start += size - overlap
+    windows.append((n_tokens - size, n_tokens))
     return windows
 
 
@@ -106,7 +121,9 @@ def chunk_table(
 ) -> list[Chunk]:
     """One chunk per table; long tables split by rows with the header repeated;
     a piece still over the limit (e.g. a one-cell table) falls back to token windows."""
-    pieces = split_table_rows(block.markdown, size, partial(count_tokens, tokenizer))
+    pieces = split_table_rows(
+        compact_markdown(block.markdown), size, partial(count_tokens, tokenizer)
+    )
     texts: list[tuple[str, int]] = []
     for piece in pieces:
         n_tokens = count_tokens(tokenizer, piece)
