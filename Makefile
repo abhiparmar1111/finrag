@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test check
+.PHONY: install lint format typecheck test check test-integration
 
 install:
 	uv sync
@@ -18,3 +18,6 @@ test:
 	uv run pytest
 
 check: lint typecheck test
+
+test-integration:
+	uv run pytest -m integration

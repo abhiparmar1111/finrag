@@ -52,7 +52,7 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --import-mode=importlib"
+addopts = "-ra --strict-markers --import-mode=importlib -m 'not integration'"
 markers = ["integration: needs the built index or network access"]
 
 [tool.mypy]

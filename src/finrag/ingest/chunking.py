@@ -1,13 +1,19 @@
 """Split page text and tables into page-bounded chunks for indexing."""
 
 import logging
+import statistics as st
+import time
 import uuid
 from collections.abc import Callable
 from functools import partial
 
 from tokenizers import Tokenizer
 
+from finrag.evaluation.download import DOCUMENTS_FILE
+from finrag.evaluation.financebench import load_documents
+from finrag.jsonl import read_jsonl, write_jsonl
 from finrag.schemas import Chunk, PageText, TableBlock
+from finrag.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -120,3 +126,61 @@ def chunk_table(
         )
         for i, (text, n_tokens) in enumerate(texts)
     ]
+
+
+def main() -> None:
+    """Chunk every page and table into data/processed/chunks.jsonl, with sanity checks."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    settings = get_settings()
+    processed = settings.data_dir / "processed"
+    pages = read_jsonl(processed / "pages.jsonl", PageText)
+    tables = read_jsonl(processed / "tables.jsonl", TableBlock)
+    documents = load_documents(settings.data_dir / "raw" / "financebench" / DOCUMENTS_FILE)
+    company = {doc.doc_name: doc.company for doc in documents}
+    tokenizer = load_tokenizer(settings.embed_model)
+    size, overlap = settings.chunk_tokens, settings.chunk_overlap
+
+    start = time.perf_counter()
+    text_chunks = [
+        chunk
+        for page in pages
+        for chunk in chunk_page(page, company[page.doc_name], tokenizer, size, overlap)
+    ]
+    per_table = [
+        chunk_table(table, company[table.doc_name], tokenizer, size, overlap) for table in tables
+    ]
+    table_chunks = [chunk for chunks in per_table for chunk in chunks]
+    chunks = text_chunks + table_chunks
+
+    ids = [chunk.chunk_id for chunk in chunks]
+    if len(set(ids)) != len(ids):
+        raise RuntimeError(f"{len(ids) - len(set(ids))} duplicate chunk IDs")
+    tokens = [chunk.n_tokens for chunk in chunks]
+    if max(tokens) > size:
+        raise RuntimeError(f"a chunk has {max(tokens)} tokens, above the limit of {size}")
+
+    write_jsonl(processed / "chunks.jsonl", chunks)
+    logger.info(
+        "text: %d chunks from %d pages | table: %d chunks from %d tables (%d tables split)",
+        len(text_chunks),
+        len(pages),
+        len(table_chunks),
+        len(tables),
+        sum(len(chunks) > 1 for chunks in per_table),
+    )
+    logger.info(
+        "tokens per chunk: min %d, median %d, max %d (limit %d, overlap %d)",
+        min(tokens),
+        int(st.median(tokens)),
+        max(tokens),
+        size,
+        overlap,
+    )
+    logger.info("wrote %s in %.1fs", processed / "chunks.jsonl", time.perf_counter() - start)
+
+
+if __name__ == "__main__":
+    main()
