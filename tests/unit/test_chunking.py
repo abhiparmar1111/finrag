@@ -1,5 +1,7 @@
 """Unit tests for finrag.ingest.chunking (window arithmetic and IDs; no tokenizer download)."""
 
+import itertools
+
 import pytest
 
 from finrag.ingest.chunking import compact_markdown, make_chunk_id, split_table_rows, token_windows
@@ -12,8 +14,9 @@ from finrag.ingest.chunking import compact_markdown, make_chunk_id, split_table_
         (3, 4, 1, [(0, 3)]),
         (4, 4, 1, [(0, 4)]),
         (10, 4, 1, [(0, 4), (3, 7), (6, 10)]),
-        (10, 4, 0, [(0, 4), (4, 8), (6, 10)]),
-        (5, 4, 1, [(0, 4), (1, 5)]),
+        (10, 4, 0, [(0, 4), (3, 7), (6, 10)]),
+        (5, 4, 1, [(0, 3), (2, 5)]),
+        (401, 400, 60, [(0, 231), (170, 401)]),
     ],
 )
 def test_token_windows(
@@ -71,3 +74,13 @@ def test_compact_markdown_removes_padding_keeps_cells() -> None:
     padded = "| Item      | 2018    |\n|-----------|---------|\n| Capex     | (1,577) |"
 
     assert compact_markdown(padded) == "| Item | 2018 |\n|---|---|\n| Capex | (1,577) |"
+
+
+@pytest.mark.parametrize("n_tokens", [401, 680, 741, 1000, 2500])
+def test_token_windows_invariants(n_tokens: int) -> None:
+    windows = token_windows(n_tokens, size=400, overlap=60)
+
+    assert windows[0][0] == 0 and windows[-1][1] == n_tokens
+    assert all(end - start <= 400 for start, end in windows)
+    assert all(prev_end - start >= 60 for (_, prev_end), (start, _) in itertools.pairwise(windows))
+    assert len({end - start for start, end in windows}) == 1

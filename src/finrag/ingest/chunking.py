@@ -1,6 +1,7 @@
 """Split page text and tables into page-bounded chunks for indexing."""
 
 import logging
+import math
 import re
 import statistics as st
 import time
@@ -40,19 +41,18 @@ def make_chunk_id(doc_name: str, kind: str, page: int, position: int | str) -> s
 
 
 def token_windows(n_tokens: int, size: int, overlap: int) -> list[tuple[int, int]]:
-    """(start, end) token positions, end exclusive, of overlapping windows covering n_tokens.
-    The last window is end-aligned (full size when possible) to avoid tiny tail chunks."""
+    """(start, end) token positions, end exclusive: the fewest equal-width windows
+    covering n_tokens, each at most `size` and overlapping by at least `overlap`."""
     if not 0 <= overlap < size:
         raise ValueError(f"need 0 <= overlap < size, got overlap={overlap}, size={size}")
     if n_tokens <= size:
         return [(0, n_tokens)] if n_tokens else []
-    windows: list[tuple[int, int]] = []
-    start = 0
-    while start + size < n_tokens:
-        windows.append((start, start + size))
-        start += size - overlap
-    windows.append((n_tokens - size, n_tokens))
-    return windows
+    k = math.ceil((n_tokens - overlap) / (size - overlap))
+    width = math.ceil((n_tokens + (k - 1) * overlap) / k)
+    return [
+        (start, start + width)
+        for start in (round(i * (n_tokens - width) / (k - 1)) for i in range(k))
+    ]
 
 
 def load_tokenizer(model_name: str) -> Tokenizer:
