@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=60, ge=0)
     min_chunk_tokens: int = Field(default=10, ge=1)
 
+    collection: str = "finrag_chunks"
+    embed_header: bool = True
+
 
 @lru_cache
 def get_settings() -> Settings:
