@@ -25,6 +25,13 @@ SEPARATOR_LINE = re.compile(r"^\|(\s*:?-+:?\s*\|)+$")
 MULTI_SPACE = re.compile(r" {2,}")
 
 
+def drop_tiny(chunks: list[Chunk], min_tokens: int) -> tuple[list[Chunk], int]:
+    """Remove chunks shorter than `min_tokens` (page numbers, 'RESERVED' pages).
+    Return the kept chunks and how many were dropped."""
+    kept = [chunk for chunk in chunks if chunk.n_tokens >= min_tokens]
+    return kept, len(chunks) - len(kept)
+
+
 def compact_markdown(markdown: str) -> str:
     """Remove alignment padding from a Markdown table: minimal separator, single spaces."""
     lines = []
@@ -171,6 +178,8 @@ def main() -> None:
     ]
     table_chunks = [chunk for chunks in per_table for chunk in chunks]
     chunks = text_chunks + table_chunks
+    chunks, n_tiny = drop_tiny(chunks, settings.min_chunk_tokens)
+    logger.info("dropped %d chunks under %d tokens", n_tiny, settings.min_chunk_tokens)
 
     ids = [chunk.chunk_id for chunk in chunks]
     if len(set(ids)) != len(ids):

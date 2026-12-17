@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     embed_model: str = "BAAI/bge-small-en-v1.5"
     chunk_tokens: int = Field(default=400, gt=0)
     chunk_overlap: int = Field(default=60, ge=0)
+    min_chunk_tokens: int = Field(default=10, ge=1)
 
 
 @lru_cache

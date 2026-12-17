@@ -4,7 +4,14 @@ import itertools
 
 import pytest
 
-from finrag.ingest.chunking import compact_markdown, make_chunk_id, split_table_rows, token_windows
+from finrag.ingest.chunking import (
+    compact_markdown,
+    drop_tiny,
+    make_chunk_id,
+    split_table_rows,
+    token_windows,
+)
+from finrag.schemas import Chunk
 
 
 @pytest.mark.parametrize(
@@ -29,6 +36,25 @@ def test_token_windows(
 def test_token_windows_rejects_bad_overlap(size: int, overlap: int) -> None:
     with pytest.raises(ValueError):
         token_windows(10, size, overlap)
+
+
+def make_chunk(n_tokens: int) -> Chunk:
+    return Chunk(
+        chunk_id=f"id{n_tokens}",
+        doc_name="ACME",
+        company="Acme",
+        page=0,
+        kind="text",
+        text="x",
+        n_tokens=n_tokens,
+    )
+
+
+def test_drop_tiny_keeps_chunks_at_or_above_minimum() -> None:
+    kept, dropped = drop_tiny([make_chunk(1), make_chunk(9), make_chunk(10), make_chunk(300)], 10)
+
+    assert [c.n_tokens for c in kept] == [10, 300]
+    assert dropped == 2
 
 
 def test_chunk_id_is_stable_and_distinct() -> None:
