@@ -176,10 +176,19 @@ def main() -> None:
     per_table = [
         chunk_table(table, company[table.doc_name], tokenizer, size, overlap) for table in tables
     ]
-    table_chunks = [chunk for chunks in per_table for chunk in chunks]
-    chunks = text_chunks + table_chunks
-    chunks, n_tiny = drop_tiny(chunks, settings.min_chunk_tokens)
+    table_chunks = [chunk for pieces in per_table for chunk in pieces]
+    chunks, n_tiny = drop_tiny(text_chunks + table_chunks, settings.min_chunk_tokens)
+    n_text = sum(chunk.kind == "text" for chunk in chunks)
     logger.info("dropped %d chunks under %d tokens", n_tiny, settings.min_chunk_tokens)
+
+    logger.info(
+        "text: %d chunks from %d pages | table: %d chunks from %d tables (%d tables split)",
+        n_text,
+        len(pages),
+        len(chunks) - n_text,
+        len(tables),
+        sum(len(pieces) > 1 for pieces in per_table),
+    )
 
     ids = [chunk.chunk_id for chunk in chunks]
     if len(set(ids)) != len(ids):
@@ -189,14 +198,6 @@ def main() -> None:
         raise RuntimeError(f"a chunk has {max(tokens)} tokens, above the limit of {size}")
 
     write_jsonl(processed / "chunks.jsonl", chunks)
-    logger.info(
-        "text: %d chunks from %d pages | table: %d chunks from %d tables (%d tables split)",
-        len(text_chunks),
-        len(pages),
-        len(table_chunks),
-        len(tables),
-        sum(len(chunks) > 1 for chunks in per_table),
-    )
     logger.info(
         "tokens per chunk: min %d, median %d, max %d (limit %d, overlap %d)",
         min(tokens),
