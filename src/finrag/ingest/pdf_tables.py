@@ -92,7 +92,7 @@ def combine(out_dir: Path, output: Path) -> list[TableBlock]:
     ]
     kept = [block for block in blocks if block.markdown.strip()]
     if dropped := len(blocks) - len(kept):
-        logger.info("dropped % empty tables (detected, but no cells etracted)", dropped)
+        logger.info("dropped %d empty tables (detected, but no cells etracted)", dropped)
     write_jsonl(output, kept)
     return kept
 
