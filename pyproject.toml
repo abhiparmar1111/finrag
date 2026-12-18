@@ -54,6 +54,10 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "RUF"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --import-mode=importlib -m 'not integration'"
 markers = ["integration: needs the built index or network access"]
+filterwarnings = [
+    # Accepted: payload indexes are created for server deployments; local mode ignores them.
+    "ignore:Payload indexes have no effect in the local Qdrant:UserWarning",
+]
 
 [tool.mypy]
 python_version = "3.12"
