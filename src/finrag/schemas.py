@@ -45,3 +45,12 @@ class Chunk(BaseModel):
     kind: ChunkKind
     text: str
     n_tokens: int = Field(gt=0)
+
+
+class SearchHit(BaseModel):
+    """One retrieved chunk with the score from the step that ranked it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk: Chunk
+    score: float
