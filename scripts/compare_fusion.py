@@ -59,8 +59,10 @@ def main() -> None:
             same_order = [i for i, _ in ours] == [str(p.id) for p in theirs]
             same_set = {i for i, _ in ours} == {str(p.id) for p in theirs}
             print(
-                f"""{question.financebench_id}: same order={same_order}
-                same set={same_set} same scores={same_scores}"""
+                print(
+                    f"{question.financebench_id}: same order={same_order} "
+                    f"same set={same_set} same scores={same_scores}"
+                )
             )
     finally:
         client.close()
