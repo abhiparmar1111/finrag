@@ -34,3 +34,4 @@ Top-5 pages were identical in local and server mode for all four setups.
 - The reranker is about 98% of hybrid_rerank latency; that is where to optimise.
 - Docker Desktop must be running; the container restarts unless stopped.
 - Qdrant has no authentication here, so the port is bound to localhost only.
+- Storage moved to a named volume after a startup race between Docker Desktop and WSL left a bind mount empty (tmpfs warning in the Qdrant log).
