@@ -12,8 +12,10 @@ DENSE_DIM = 384
 KEYWORD_FIELDS = ("doc_name", "company", "kind")
 
 
-def open_client(path: Path) -> QdrantClient:
-    """Qdrant in local mode: stored in a folder, no server needed."""
+def open_client(path: Path, url: str | None = None) -> QdrantClient:
+    """A Qdrant server when `url` is set, otherwise local mode stored in `path`."""
+    if url:
+        return QdrantClient(url=url)
     path.mkdir(parents=True, exist_ok=True)
     return QdrantClient(path=str(path))
 

@@ -25,7 +25,7 @@ def main() -> None:
         if q.financebench_id in tune
     ][:N_QUESTIONS]
     embedders = load_embedders(settings.embed_model)
-    client = open_client(settings.data_dir / "qdrant")
+    client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
         candidates = [
             (

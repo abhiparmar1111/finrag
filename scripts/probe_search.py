@@ -19,7 +19,7 @@ def main() -> None:
     settings = get_settings()
     questions = load_questions(settings.data_dir / "raw" / "financebench" / QUESTIONS_FILE)
     embedders = load_embedders(settings.embed_model)
-    client = open_client(settings.data_dir / "qdrant")
+    client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
         for question in questions[:N_QUESTIONS]:
             dense, sparse = embed_query(embedders, question.question)
