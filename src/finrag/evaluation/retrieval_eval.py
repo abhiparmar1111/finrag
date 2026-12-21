@@ -104,7 +104,7 @@ def git_revision() -> str:
 
 
 def write_results(
-    split: str, rows: list[EvalRow], summary: list[dict[str, str | float | int]]
+    split: str, rows: list[EvalRow], summary: list[dict[str, str | float | int]], revision: str
 ) -> Path:
     """Per-question CSV, summary CSV and a Markdown table. Return the Markdown path."""
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -145,11 +145,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["tune", "report"], required=True)
     parser.add_argument("--setups", nargs="+", choices=list(SETUPS), default=list(SETUPS))
+    parser.add_argument("--tag", default="baseline", help="name for this run's result files")
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    revision = git_revision()
+    if args.split == "report" and revision.endswith("-dirty"):
+        parser.error("commit your changes before the report run")
 
     settings = get_settings()
     tune, report = load_split()
@@ -175,7 +179,7 @@ def main() -> None:
     finally:
         client.close()
 
-    path = write_results(args.split, rows, summarize(rows))
+    path = write_results(f"{args.split}_{args.tag}", rows, summarize(rows), revision)
     print(path.read_text(encoding="utf-8"))
 
 
