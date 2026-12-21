@@ -14,7 +14,7 @@ from finrag.evaluation.download import QUESTIONS_FILE
 from finrag.evaluation.financebench import Question, load_questions
 from finrag.evaluation.retrieval_metrics import Page, recall_at_k, reciprocal_rank, unique_pages
 from finrag.evaluation.split import load_split
-from finrag.indexing.qdrant_store import open_client
+from finrag.indexing.qdrant_store import check_ready, open_client
 from finrag.retrieval.pipeline import SETUPS, RetrievalResult, build_retriever
 from finrag.schemas import SearchHit
 from finrag.settings import get_settings
@@ -104,17 +104,17 @@ def git_revision() -> str:
 
 
 def write_results(
-    split: str, rows: list[EvalRow], summary: list[dict[str, str | float | int]], revision: str
+    name: str, rows: list[EvalRow], summary: list[dict[str, str | float | int]], revision: str
 ) -> Path:
     """Per-question CSV, summary CSV and a Markdown table. Return the Markdown path."""
     RESULTS_DIR.mkdir(exist_ok=True)
-    with (RESULTS_DIR / f"retrieval_{split}_per_question.csv").open(
+    with (RESULTS_DIR / f"retrieval_{name}_per_question.csv").open(
         "w", newline="", encoding="utf-8"
     ) as f:
         writer = csv.DictWriter(f, fieldnames=list(asdict(rows[0])))
         writer.writeheader()
         writer.writerows(asdict(row) for row in rows)
-    with (RESULTS_DIR / f"retrieval_{split}_summary.csv").open(
+    with (RESULTS_DIR / f"retrieval_{name}_summary.csv").open(
         "w", newline="", encoding="utf-8"
     ) as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -122,9 +122,9 @@ def write_results(
         writer.writerows(summary)
 
     lines = [
-        f"# Retrieval results: {split} split",
+        f"# Retrieval results: {name} split",
         "",
-        f"Commit `{git_revision()}`; {summary[0]['n']} questions per row; page-level metrics.",
+        f"Commit `{revision}`; {summary[0]['n']} questions per row; page-level metrics.",
         "",
         "| Scope | Setup | Recall@5 | Recall@10 | MRR@10 | Pool recall | p50 ms | p95 ms |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -132,10 +132,10 @@ def write_results(
     for s in summary:
         lines.append(
             f"| {s['scope']} | {s['setup']} | {s['recall@5']:.3f} | {s['recall@10']:.3f} | "
-            f"{s['mrr@10']:.3f} | {s['pool_recall']:.3f} | {s['latency_p50_ms']:.0f} |"
+            f"{s['mrr@10']:.3f} | {s['pool_recall']:.3f} | {s['latency_p50_ms']:.0f} | "
             f"{s['latency_p95_ms']:.0f} |"
         )
-    path = RESULTS_DIR / f"retrieval_{split}.md"
+    path = RESULTS_DIR / f"retrieval_{name}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
@@ -166,6 +166,8 @@ def main() -> None:
 
     client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
+        n_points = check_ready(client, settings.collection)
+        logger.info("collection %r has %d points", settings.collection, n_points)
         retriever = build_retriever(settings, client)
         retriever.search("warm-up query", SETUPS["hybrid_rerank"])
         rows: list[EvalRow] = []

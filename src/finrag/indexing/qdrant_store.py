@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from finrag.schemas import Chunk
 
@@ -71,3 +72,18 @@ def existing_ids(client: QdrantClient, name: str) -> set[str]:
         ids.update(str(point.id) for point in points)
         if offset is None:
             return ids
+
+
+def check_ready(client: QdrantClient, collection: str) -> int:
+    """Number of points in `collection`; fail fast with a clear message if it can't be searched."""
+    try:
+        exists = client.collection_exists(collection)
+    except ResponseHandlingException as exc:
+        raise RuntimeError(
+            "cannot reach Qdrant; is Docker running? Try: docker compose up -d qdrant"
+        ) from exc
+    if not exists:
+        raise RuntimeError(
+            f"collection {collection!r} not found; build the index or run scripts/copy_to_server.py"
+        )
+    return client.count(collection_name=collection, exact=True).count

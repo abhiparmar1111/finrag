@@ -1,7 +1,10 @@
 """Unit tests for scoring and summarising evaluation rows."""
 
+from pathlib import Path
+
 import pytest
 
+import finrag.evaluation.retrieval_eval as retrieval_eval
 from finrag.evaluation.financebench import Evidence, Question
 from finrag.evaluation.retrieval_eval import EvalRow, p95, score, summarize
 from finrag.retrieval.pipeline import RetrievalResult
@@ -63,3 +66,17 @@ def test_summarize_groups_by_scope_and_setup() -> None:
         ("bm25", 2, 0.5),
         ("dense", 1, 1.0),
     ]
+
+
+def test_write_results_records_given_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(retrieval_eval, "RESULTS_DIR", tmp_path)
+    rows = [EvalRow("q", "t", "single", "bm25", 1.0, 1.0, 1.0, 1.0, 10.0, "D:1")]
+
+    path = retrieval_eval.write_results("tune_test", rows, summarize(rows), "abc1234")
+
+    text = path.read_text(encoding="utf-8")
+    assert "Commit `abc1234`" in text
+    assert text.rstrip().endswith("| 10 | 10 |")
+    assert (tmp_path / "retrieval_tune_test_per_question.csv").exists()
