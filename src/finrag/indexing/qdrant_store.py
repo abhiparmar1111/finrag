@@ -1,10 +1,13 @@
 """Qdrant collection: a dense and a BM25 vector per chunk, with the chunk as payload."""
 
+import logging
 from pathlib import Path
 
 from qdrant_client import QdrantClient, models
 
 from finrag.schemas import Chunk
+
+logger = logging.getLogger(__name__)
 
 DENSE = "dense"
 SPARSE = "bm25"
@@ -15,7 +18,9 @@ KEYWORD_FIELDS = ("doc_name", "company", "kind")
 def open_client(path: Path, url: str | None = None) -> QdrantClient:
     """A Qdrant server when `url` is set, otherwise local mode stored in `path`."""
     if url:
+        logger.info("Qdrant: server at %s", url)
         return QdrantClient(url=url)
+    logger.info("Qdrant: local mode in %s", path)
     path.mkdir(parents=True, exist_ok=True)
     return QdrantClient(path=str(path))
 
