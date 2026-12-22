@@ -273,10 +273,13 @@ def export_pages(
 
         out.parent.mkdir(parents=True, exist_ok=True)
         combined.save(out, garbage=4, deflate=True)
-
+        n_pages = combined.page_count
+        out.parent.mkdir(parents=True, exist_ok=True)
+        combined.save(out, garbage=4, deflate=True)
     finally:
         combined.close()
 
+    print(f"\nExported manual-review PDF: {out} ({n_pages} pages)")
     print(f"\nExported manual-review PDF: {out}")
     print(f"Total PDF pages: {len(combined)}")
 
