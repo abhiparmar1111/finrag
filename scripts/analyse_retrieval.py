@@ -14,6 +14,9 @@ from finrag.evaluation.financebench import Question, load_documents, load_questi
 from finrag.evaluation.retrieval_metrics import Page
 from finrag.settings import get_settings
 
+LABEL_ORDER = {"A": 0, "P": 1, "B": 2, "C": 3}  # best first
+PAGES_PER_CASE = 5  # every far-miss case is reviewed on its top-5 pages
+
 
 def read_rows(path: Path) -> list[dict[str, str]]:
     """Read all rows of a per-question CSV as dictionaries of strings."""
@@ -170,6 +173,7 @@ def list_far_misses(
     rows: list[dict[str, str]],
     questions: dict[str, Question],
     expected_count: int,
+    verbose: bool = True,
 ) -> list[tuple[Question, list[Page]]]:
     """E0c: List dense all-filings misses with right filing and distance >= 4."""
     cases: list[tuple[str, int, Question, list[Page]]] = []
@@ -189,15 +193,17 @@ def list_far_misses(
 
     cases.sort(key=lambda item: item[0])
 
-    print("\n=== E0c: Dense far misses (distance >= 4) ===")
-    print(f"Total cases: {len(cases)}")
-
     if len(cases) != expected_count:
         raise RuntimeError(
             f"E0c found {len(cases)} cases, but E0b reports {expected_count} dense far misses"
         )
 
-    export_cases: list[tuple[Question, list[Page]]] = []
+    export_cases = [(q, retrieved) for _, _, q, retrieved in cases]
+    if not verbose:
+        return export_cases
+
+    print("\n=== E0c: Dense far misses (distance >= 4) ===")
+    print(f"Total cases: {len(cases)}")
 
     for index, (qid, distance, q, retrieved) in enumerate(cases, start=1):
         gold = sorted(q.evidence_pages)
@@ -218,8 +224,6 @@ def list_far_misses(
         print("\nTop-5 retrieved pages (rank order):")
         for rank, (doc, page) in enumerate(retrieved, start=1):
             print(f"  {rank}. {doc} | page index: {page} | PDF viewer page: {page + 1}")
-
-        export_cases.append((q, retrieved))
 
     return export_cases
 
@@ -271,17 +275,49 @@ def export_pages(
                         to_page=page,
                     )
 
-        out.parent.mkdir(parents=True, exist_ok=True)
-        combined.save(out, garbage=4, deflate=True)
         n_pages = combined.page_count
         out.parent.mkdir(parents=True, exist_ok=True)
         combined.save(out, garbage=4, deflate=True)
+
     finally:
         combined.close()
 
     print(f"\nExported manual-review PDF: {out} ({n_pages} pages)")
-    print(f"\nExported manual-review PDF: {out}")
-    print(f"Total PDF pages: {len(combined)}")
+
+
+def case_labels(rows: list[dict[str, str]]) -> dict[str, str]:
+    """Best page label per question (A > P > B > C), after validating the rows."""
+    pages: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        label = row["label"]
+        if label not in LABEL_ORDER:
+            raise ValueError(f"{row['question_id']} rank {row['rank']}: unknown label {label!r}")
+        pages[row["question_id"]].append(label)
+    for qid, labels in pages.items():
+        if len(labels) != PAGES_PER_CASE:
+            raise ValueError(f"{qid}: expected {PAGES_PER_CASE} labelled pages, got {len(labels)}")
+    return {qid: min(labels, key=LABEL_ORDER.__getitem__) for qid, labels in pages.items()}
+
+
+def review_summary(path: Path, expected_ids: set[str], second: Path | None = None) -> None:
+    """E0c: case labels and counts; agreement with a second labeller if given."""
+    labels = case_labels(read_rows(path))
+    if set(labels) != expected_ids:
+        raise ValueError(f"review ids differ from far-miss cases: {set(labels) ^ expected_ids}")
+
+    counts = Counter(labels.values())
+    print("\n=== E0c: Manual review (case = best page label) ===")
+    print("  ".join(f"{label}={counts[label]}" for label in LABEL_ORDER))
+    for qid in sorted(labels):
+        print(f"  {qid}  {labels[qid]}")
+
+    if second is not None:
+        other = case_labels(read_rows(second))
+        agree = sum(labels[q] == other.get(q) for q in labels)
+        print(f"\nAgreement with second labeller: {agree}/{len(labels)}")
+        for q in sorted(labels):
+            if labels[q] != other.get(q):
+                print(f"  {q}: first={labels[q]} second={other.get(q)}")
 
 
 def bm25_gaps(
@@ -343,6 +379,10 @@ def main() -> None:
         metavar="PATH",
         help="Export far-miss gold and retrieved pages into one PDF",
     )
+    parser.add_argument("--review", type=Path, default=None, metavar="PATH", help="Labels CSV")
+    parser.add_argument(
+        "--second-review", type=Path, default=None, metavar="PATH", help="Second labeller's CSV"
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -376,7 +416,7 @@ def main() -> None:
         right_filing=right_filing,
     )
 
-    if args.far_misses or args.export_pages is not None:
+    if args.far_misses or args.export_pages is not None or args.review is not None:
         dense = distance_counts["dense"]
         expected_count = dense["4-10"] + dense[">10"]
 
@@ -384,7 +424,15 @@ def main() -> None:
             rows,
             questions=questions,
             expected_count=expected_count,
+            verbose=args.far_misses,
         )
+
+        if args.review is not None:
+            review_summary(
+                args.review,
+                expected_ids={q.financebench_id for q, _ in cases},
+                second=args.second_review,
+            )
 
         if args.export_pages is not None:
             export_pages(
