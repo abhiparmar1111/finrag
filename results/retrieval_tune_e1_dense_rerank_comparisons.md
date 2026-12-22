@@ -1,6 +1,6 @@
 # Retrieval comparisons: tune_e1_dense_rerank
 
-Data from commit `189be32`; comparisons computed at `7a86be7-dirty`.
+Data from commit `189be32`; comparisons computed at `6d15cff-dirty`.
 
 Positive differences favour setup A; negative differences favour setup B.
 
