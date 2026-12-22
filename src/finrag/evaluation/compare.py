@@ -161,9 +161,10 @@ def render_markdown(
     return "\n".join(lines)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Run paired comparisons for an evaluation run."""
     parser = argparse.ArgumentParser(description="Compare retrieval setups using paired bootstrap.")
+    parser.add_argument("--run", required=True, help="Evaluation run name, e.g. tune_baseline")
     parser.add_argument(
         "--pairs",
         nargs="+",
@@ -172,7 +173,7 @@ def main() -> None:
         metavar="A:B",
         help="setup pairs to compare (default: the baseline pairs)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     input_path = RESULTS_DIR / f"retrieval_{args.run}_per_question.csv"
     output_path = RESULTS_DIR / f"retrieval_{args.run}_comparisons.md"
