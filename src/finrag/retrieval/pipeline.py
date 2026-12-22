@@ -38,6 +38,7 @@ SETUPS: dict[str, RetrievalConfig] = {
         RetrievalConfig("dense", bm25=False, dense=True),
         RetrievalConfig("hybrid", bm25=True, dense=True),
         RetrievalConfig("hybrid_rerank", bm25=True, dense=True, rerank=True),
+        RetrievalConfig("dense_rerank", bm25=False, dense=True, rerank=True),
     )
 }
 

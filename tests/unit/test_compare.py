@@ -1,6 +1,11 @@
+from argparse import ArgumentTypeError
+
+import pytest
+
 from finrag.evaluation.compare import (
     compare_rows,
     group_metrics,
+    parse_pair,
 )
 
 
@@ -36,10 +41,19 @@ def test_comparison_counts_wins_and_losses() -> None:
         scopes=("all",),
     )
 
-    recall = next(result for result in comparisons if result["metric"] == "recall_at_5")
+    recall = next(result for result in comparisons if result.metric == "recall_at_5")
 
-    assert recall["diff"] == 1 / 3
-    assert recall["wins"] == 2
-    assert recall["losses"] == 1
+    assert recall.result.diff == pytest.approx(1 / 3)
+    assert recall.result.wins == 2
+    assert recall.result.losses == 1
 
     assert len(comparisons) == 2
+
+
+def test_parse_pair_valid_input() -> None:
+    assert parse_pair("a:b") == ("a", "b")
+
+
+def test_parse_pair_invalid_input() -> None:
+    with pytest.raises(ArgumentTypeError):
+        parse_pair("ab")

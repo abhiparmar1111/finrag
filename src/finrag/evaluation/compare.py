@@ -2,11 +2,12 @@
 
 import argparse
 import csv
+import re
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
-from finrag.evaluation.bootstrap import paired_bootstrap
+from finrag.evaluation.bootstrap import Comparison, paired_bootstrap
 from finrag.evaluation.retrieval_eval import git_revision
 
 RESULTS_DIR = Path("results")
@@ -22,10 +23,33 @@ METRICS = ("recall_at_5", "mrr_at_10")
 SCOPES = ("all", "single")
 
 
+@dataclass(frozen=True)
+class PairResult:
+    """Paired comparison results for one scope, setup pair, and metric."""
+
+    scope: str
+    a: str
+    b: str
+    metric: str
+    result: Comparison
+
+
 def read_rows(path: Path) -> list[dict[str, str]]:
     """Read per-question evaluation results."""
     with path.open(newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
+
+
+def run_commit(run: str) -> str:
+    """Read the commit recorded in the run's Markdown header."""
+    path = RESULTS_DIR / f"retrieval_{run}.md"
+    text = path.read_text(encoding="utf-8")
+
+    match = re.search(r"Commit `([^`]+)`", text)
+    if match is None:
+        raise ValueError(f"no commit found in retrieval_{run}.md")
+
+    return match.group(1)
 
 
 def group_metrics(
@@ -53,9 +77,9 @@ def compare_rows(
     groups: dict[tuple[str, str], dict[str, dict[str, float]]],
     pairs: tuple[tuple[str, str], ...] = PAIRS,
     scopes: tuple[str, ...] = SCOPES,
-) -> list[dict[str, object]]:
+) -> list[PairResult]:
     """Calculate paired bootstrap comparisons."""
-    comparisons: list[dict[str, object]] = []
+    comparisons: list[PairResult] = []
 
     for scope in scopes:
         for setup_a, setup_b in pairs:
@@ -79,45 +103,41 @@ def compare_rows(
             question_ids = sorted(ids_a)
 
             for metric in METRICS:
-                a = [values_a[qid][metric] for qid in question_ids]
-                b = [values_b[qid][metric] for qid in question_ids]
-
-                result = paired_bootstrap(a, b)
+                a_values = [values_a[qid][metric] for qid in question_ids]
+                b_values = [values_b[qid][metric] for qid in question_ids]
 
                 comparisons.append(
-                    {
-                        "scope": scope,
-                        "a": setup_a,
-                        "b": setup_b,
-                        "metric": metric,
-                        "diff": result.diff,
-                        "low": result.low,
-                        "high": result.high,
-                        "wins": result.wins,
-                        "losses": result.losses,
-                    }
+                    PairResult(
+                        scope=scope,
+                        a=setup_a,
+                        b=setup_b,
+                        metric=metric,
+                        result=paired_bootstrap(a_values, b_values),
+                    )
                 )
 
     return comparisons
 
 
-def format_ci(result: dict[str, object]) -> str:
-    """Format bootstrap confidence interval."""
-    low = cast(float, result["low"])
-    high = cast(float, result["high"])
-    return f"[{low:+.4f}, {high:+.4f}]"
+def parse_pair(text: str) -> tuple[str, str]:
+    """'dense_rerank:dense' -> ('dense_rerank', 'dense')."""
+    a, sep, b = text.partition(":")
+    if not (sep and a and b):
+        raise argparse.ArgumentTypeError(f"expected A:B, got {text!r}")
+    return a, b
 
 
 def render_markdown(
-    comparisons: list[dict[str, object]],
-    commit: str,
+    comparisons: list[PairResult],
+    data_commit: str,
+    comparison_commit: str,
     run_name: str,
 ) -> str:
     """Render comparisons as a Markdown report."""
     lines = [
         f"# Retrieval comparisons: {run_name}",
         "",
-        f"Commit: `{commit}`",
+        f"Data from commit `{data_commit}`; comparisons computed at `{comparison_commit}`.",
         "",
         "Positive differences favour setup A; negative differences favour setup B.",
         "",
@@ -125,14 +145,16 @@ def render_markdown(
         "|---|---|---|---:|---:|---:|",
     ]
 
-    for result in comparisons:
+    for row in comparisons:
+        result = row.result
+
         lines.append(
-            f"| {result['scope']} "
-            f"| {result['a']} - {result['b']} "
-            f"| {result['metric']} "
-            f"| {cast(float, result['diff']):+.4f} "
-            f"| {format_ci(result)} "
-            f"| {result['wins']} / {result['losses']} |"
+            f"| {row.scope} "
+            f"| {row.a} - {row.b} "
+            f"| {row.metric} "
+            f"| {result.diff:+.4f} "
+            f"| [{result.low:+.4f}, {result.high:+.4f}] "
+            f"| {result.wins} / {result.losses} |"
         )
 
     lines.append("")
@@ -143,9 +165,12 @@ def main() -> None:
     """Run paired comparisons for an evaluation run."""
     parser = argparse.ArgumentParser(description="Compare retrieval setups using paired bootstrap.")
     parser.add_argument(
-        "--run",
-        required=True,
-        help="Evaluation run name, e.g. tune_baseline",
+        "--pairs",
+        nargs="+",
+        type=parse_pair,
+        default=list(PAIRS),
+        metavar="A:B",
+        help="setup pairs to compare (default: the baseline pairs)",
     )
     args = parser.parse_args()
 
@@ -157,10 +182,17 @@ def main() -> None:
 
     rows = read_rows(input_path)
     groups = group_metrics(rows)
-    comparisons = compare_rows(groups)
+    comparisons = compare_rows(groups, pairs=tuple(args.pairs))
 
-    commit = git_revision()
-    markdown = render_markdown(comparisons, commit, args.run)
+    data_commit = run_commit(args.run)
+    comparison_commit = git_revision()
+
+    markdown = render_markdown(
+        comparisons,
+        data_commit,
+        comparison_commit,
+        args.run,
+    )
 
     output_path.write_text(markdown, encoding="utf-8")
 
