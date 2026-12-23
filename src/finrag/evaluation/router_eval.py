@@ -1,203 +1,165 @@
-"""Evaluate numeric question routing against manually labeled questions."""
+"""Evaluate the numeric router against hand-labelled questions (tuning split by default)."""
 
 import argparse
 import csv
-import subprocess
-from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
+from finrag.evaluation.provenance import git_revision
 from finrag.retrieval.router import is_numeric
 
-ROOT = Path(__file__).resolve().parents[3]
-LABELS_FILE = ROOT / "results" / "numeric_labels.csv"
-OUTPUT_FILE = ROOT / "results" / "router_eval.md"
+RESULTS_DIR = Path("results")
+LABELS_FILE = RESULTS_DIR / "numeric_labels.csv"
+OUTPUT_FILE = RESULTS_DIR / "router_eval.md"
 
 REQUIRED_COLUMNS = {"question_id", "split", "question", "numeric"}
-VALID_SPLITS = {"tune", "report"}
+VALID_SPLITS = ("tune", "report")
+
+
+@dataclass(frozen=True)
+class RouterMetrics:
+    """Confusion counts for one split, with precision and recall."""
+
+    tp: int
+    fp: int
+    tn: int
+    fn: int
+
+    @property
+    def precision(self) -> float:
+        return self.tp / (self.tp + self.fp) if self.tp + self.fp else 0.0
+
+    @property
+    def recall(self) -> float:
+        return self.tp / (self.tp + self.fn) if self.tp + self.fn else 0.0
 
 
 def load_labels(path: Path) -> list[dict[str, str]]:
-    """Load and validate manually labeled questions."""
+    """Load the hand labels and check every row."""
     with path.open(newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
-
         if reader.fieldnames is None:
-            raise ValueError("Labels CSV has no header.")
-
+            raise ValueError("labels CSV has no header")
         missing = REQUIRED_COLUMNS - set(reader.fieldnames)
         if missing:
-            raise ValueError(f"Labels CSV is missing columns: {sorted(missing)}")
-
+            raise ValueError(f"labels CSV is missing columns: {sorted(missing)}")
         rows = list(reader)
 
     if not rows:
-        raise ValueError("Labels CSV contains no questions.")
+        raise ValueError("labels CSV contains no questions")
 
-    seen_ids: set[str] = set()
-
-    for line_number, row in enumerate(rows, start=2):
-        question_id = row["question_id"].strip()
-        split = row["split"].strip()
-        question = row["question"].strip()
-        numeric = row["numeric"].strip()
-
-        if not question_id:
-            raise ValueError(f"Missing question_id on CSV line {line_number}.")
-
-        if question_id in seen_ids:
-            raise ValueError(f"Duplicate question_id: {question_id}")
-
-        seen_ids.add(question_id)
-
-        if split not in VALID_SPLITS:
-            raise ValueError(f"Invalid split {split!r} on CSV line {line_number}.")
-
-        if not question:
-            raise ValueError(f"Empty question on CSV line {line_number}.")
-
-        if numeric not in {"0", "1"}:
-            raise ValueError(f"Invalid numeric label {numeric!r} on CSV line {line_number}.")
-
+    seen: set[str] = set()
+    for line, row in enumerate(rows, start=2):
+        qid = row["question_id"].strip()
+        if not qid:
+            raise ValueError(f"missing question_id on line {line}")
+        if qid in seen:
+            raise ValueError(f"duplicate question_id {qid}")
+        seen.add(qid)
+        if row["split"].strip() not in VALID_SPLITS:
+            raise ValueError(f"invalid split {row['split']!r} on line {line}")
+        if not row["question"].strip():
+            raise ValueError(f"empty question on line {line}")
+        if row["numeric"].strip() not in {"0", "1"}:
+            raise ValueError(f"invalid numeric label {row['numeric']!r} on line {line}")
     return rows
 
 
 def calculate_metrics(
-    rows: list[dict[str, str]],
-) -> dict[str, int | float]:
-    """Calculate confusion-matrix counts and precision/recall."""
+    rows: list[dict[str, str]], classify: Callable[[str], bool] = is_numeric
+) -> RouterMetrics:
+    """Compare the classifier's decisions with the hand labels."""
     tp = fp = tn = fn = 0
-
     for row in rows:
-        actual = row["numeric"] == "1"
-        predicted = is_numeric(row["question"])
-
+        actual = row["numeric"].strip() == "1"
+        predicted = classify(row["question"])
         if actual and predicted:
             tp += 1
-        elif not actual and predicted:
+        elif predicted:
             fp += 1
-        elif not actual and not predicted:
-            tn += 1
-        else:
+        elif actual:
             fn += 1
-
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-
-    return {
-        "tp": tp,
-        "fp": fp,
-        "tn": tn,
-        "fn": fn,
-        "precision": precision,
-        "recall": recall,
-    }
+        else:
+            tn += 1
+    return RouterMetrics(tp=tp, fp=fp, tn=tn, fn=fn)
 
 
-def get_commit() -> str:
-    """Return the current short Git commit."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return "unknown"
-
-    return result.stdout.strip()
-
-
-def format_metrics(
-    split: str,
-    metrics: dict[str, int | float],
-) -> str:
-    """Format one split's metrics as Markdown."""
-    return (
-        f"### {split.title()} split\n\n"
-        "| Metric | Value |\n"
-        "|---|---:|\n"
-        f"| TP | {metrics['tp']} |\n"
-        f"| FP | {metrics['fp']} |\n"
-        f"| TN | {metrics['tn']} |\n"
-        f"| FN | {metrics['fn']} |\n"
-        f"| Precision | {metrics['precision']:.4f} |\n"
-        f"| Recall | {metrics['recall']:.4f} |\n"
+def format_metrics(split: str, m: RouterMetrics) -> str:
+    """One split's results as a Markdown table."""
+    return "\n".join(
+        [
+            f"### {split.title()} split",
+            "",
+            "| Metric | Value |",
+            "| --- | ---: |",
+            f"| TP | {m.tp} |",
+            f"| FP | {m.fp} |",
+            f"| TN | {m.tn} |",
+            f"| FN | {m.fn} |",
+            f"| Precision | {m.precision:.3f} |",
+            f"| Recall | {m.recall:.3f} |",
+        ]
     )
 
 
-def write_results(
-    results: dict[str, dict[str, int | float]],
-    path: Path,
-) -> None:
-    """Write evaluation metrics to a Markdown file."""
+def write_results(results: dict[str, RouterMetrics], revision: str, path: Path) -> None:
+    """Write the results with the commit that produced them."""
     sections = [
-        "# Numeric Router Evaluation",
+        "# Numeric router evaluation",
         "",
-        f"Git commit: `{get_commit()}`",
-        "",
-        "Labels: `results/numeric_labels.csv`",
-        "",
-        "Predictions: `is_numeric(question)`",
+        f"Commit `{revision}`; labels `results/numeric_labels.csv`; "
+        "rules `finrag.retrieval.router`.",
         "",
     ]
-
-    for split in ("tune", "report"):
-        sections.append(format_metrics(split, results[split]))
-
+    sections += [format_metrics(split, metrics) + "\n" for split, metrics in results.items()]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(sections) + "\n", encoding="utf-8")
+    path.write_text("\n".join(sections).rstrip() + "\n", encoding="utf-8")
 
 
-def show_tune_errors(rows: list[dict[str, str]]) -> None:
-    """Print misrouted tuning questions only."""
-    errors = []
-
-    for row in rows:
-        actual = row["numeric"] == "1"
-        predicted = is_numeric(row["question"])
-
-        if actual != predicted:
-            errors.append((row, predicted))
-
-    if not errors:
-        print("\nNo tuning errors.")
-        return
-
-    print("\nTuning errors:")
-
+def show_errors(rows: list[dict[str, str]]) -> None:
+    """Print misrouted questions (only ever called with the tuning split)."""
+    errors = [
+        (row, predicted)
+        for row in rows
+        if (predicted := is_numeric(row["question"])) != (row["numeric"].strip() == "1")
+    ]
+    print("\nNo tuning errors." if not errors else "\nTuning errors:")
     for row, predicted in errors:
-        error_type = "FP" if predicted else "FN"
-        print(f"\n{error_type} | {row['question_id']}")
-        print(row["question"])
+        print(f"\n{'FP' if predicted else 'FN'} | {row['question_id']}\n{row['question']}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate the numeric question router.")
+def main(argv: list[str] | None = None) -> None:
+    """Score the router on the tuning split, or on both splits with --final."""
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--show-errors",
-        action="store_true",
-        help="Show misrouted tuning questions only.",
+        "--show-errors", action="store_true", help="list misrouted tuning questions"
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--final",
+        action="store_true",
+        help="also score the report split (frozen rules, committed code only)",
+    )
+    args = parser.parse_args(argv)
+
+    revision = git_revision()
+    if args.final and revision.endswith("-dirty"):
+        parser.error("commit the router before the final report-split evaluation")
 
     rows = load_labels(LABELS_FILE)
+    splits = VALID_SPLITS if args.final else ("tune",)
+    results = {
+        split: calculate_metrics([row for row in rows if row["split"].strip() == split])
+        for split in splits
+    }
 
-    rows_by_split: dict[str, list[dict[str, str]]] = defaultdict(list)
-    for row in rows:
-        rows_by_split[row["split"]].append(row)
-
-    results = {split: calculate_metrics(rows_by_split[split]) for split in ("tune", "report")}
-
-    for split in ("tune", "report"):
-        print(format_metrics(split, results[split]))
-
-    write_results(results, OUTPUT_FILE)
-    print(f"\nResults written to {OUTPUT_FILE.relative_to(ROOT)}")
+    for split, metrics in results.items():
+        print(format_metrics(split, metrics) + "\n")
+    write_results(results, revision, OUTPUT_FILE)
+    print(f"Results written to {OUTPUT_FILE}")
 
     if args.show_errors:
-        show_tune_errors(rows_by_split["tune"])
+        show_errors([row for row in rows if row["split"].strip() == "tune"])
 
 
 if __name__ == "__main__":

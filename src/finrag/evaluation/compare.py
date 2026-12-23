@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from finrag.evaluation.bootstrap import Comparison, paired_bootstrap
-from finrag.evaluation.retrieval_eval import git_revision
+from finrag.evaluation.provenance import git_revision
 
 RESULTS_DIR = Path("results")
 

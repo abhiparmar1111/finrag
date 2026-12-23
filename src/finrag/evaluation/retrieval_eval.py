@@ -5,13 +5,13 @@ import csv
 import logging
 import math
 import statistics as st
-import subprocess
 from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from finrag.evaluation.download import QUESTIONS_FILE
 from finrag.evaluation.financebench import Question, load_questions
+from finrag.evaluation.provenance import git_revision
 from finrag.evaluation.retrieval_metrics import Page, recall_at_k, reciprocal_rank, unique_pages
 from finrag.evaluation.split import load_split
 from finrag.indexing.qdrant_store import check_ready, open_client
@@ -90,17 +90,6 @@ def summarize(rows: list[EvalRow]) -> list[dict[str, str | float | int]]:
         }
         for (scope, setup), group in groups.items()
     ]
-
-
-def git_revision() -> str:
-    """Short commit hash, with '-dirty' if there are uncommitted changes."""
-    commit = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return f"{commit}-dirty" if dirty else commit
 
 
 def write_results(
