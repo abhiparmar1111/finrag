@@ -1,10 +1,14 @@
 """Qdrant collection: a dense and a BM25 vector per chunk, with the chunk as payload."""
 
+import logging
 from pathlib import Path
 
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from finrag.schemas import Chunk
+
+logger = logging.getLogger(__name__)
 
 DENSE = "dense"
 SPARSE = "bm25"
@@ -12,8 +16,12 @@ DENSE_DIM = 384
 KEYWORD_FIELDS = ("doc_name", "company", "kind")
 
 
-def open_client(path: Path) -> QdrantClient:
-    """Qdrant in local mode: stored in a folder, no server needed."""
+def open_client(path: Path, url: str | None = None) -> QdrantClient:
+    """A Qdrant server when `url` is set, otherwise local mode stored in `path`."""
+    if url:
+        logger.info("Qdrant: server at %s", url)
+        return QdrantClient(url=url)
+    logger.info("Qdrant: local mode in %s", path)
     path.mkdir(parents=True, exist_ok=True)
     return QdrantClient(path=str(path))
 
@@ -64,3 +72,18 @@ def existing_ids(client: QdrantClient, name: str) -> set[str]:
         ids.update(str(point.id) for point in points)
         if offset is None:
             return ids
+
+
+def check_ready(client: QdrantClient, collection: str) -> int:
+    """Number of points in `collection`; fail fast with a clear message if it can't be searched."""
+    try:
+        exists = client.collection_exists(collection)
+    except ResponseHandlingException as exc:
+        raise RuntimeError(
+            "cannot reach Qdrant; is Docker running? Try: docker compose up -d qdrant"
+        ) from exc
+    if not exists:
+        raise RuntimeError(
+            f"collection {collection!r} not found; build the index or run scripts/copy_to_server.py"
+        )
+    return client.count(collection_name=collection, exact=True).count

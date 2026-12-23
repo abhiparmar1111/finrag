@@ -40,10 +40,17 @@ def embed_documents(
         )
 
 
+def dense_query(embedders: Embedders, query: str) -> list[float]:
+    """Dense query vector."""
+    return next(iter(embedders.dense.query_embed(query))).tolist()
+
+
+def sparse_query(embedders: Embedders, query: str) -> models.SparseVector:
+    """BM25 query vector: each query term weighs 1; IDF is applied by Qdrant."""
+    vector = next(iter(embedders.sparse.query_embed(query)))
+    return models.SparseVector(indices=vector.indices.tolist(), values=vector.values.tolist())
+
+
 def embed_query(embedders: Embedders, query: str) -> tuple[list[float], models.SparseVector]:
-    """(dense, sparse) query vectors: BM25 query terms get weight 1; IDF is applied by Qdrant."""
-    dense_vector = next(iter(embedders.dense.query_embed(query)))
-    sparse_vector = next(iter(embedders.sparse.query_embed(query)))
-    return dense_vector.tolist(), models.SparseVector(
-        indices=sparse_vector.indices.tolist(), values=sparse_vector.values.tolist()
-    )
+    """(dense, sparse) query vectors."""
+    return dense_query(embedders, query), sparse_query(embedders, query)

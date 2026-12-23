@@ -64,7 +64,7 @@ def main() -> None:
     chunks = read_jsonl(settings.data_dir / "processed" / "chunks.jsonl", Chunk)
     name = settings.collection
 
-    client = open_client(settings.data_dir / "qdrant")
+    client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
         ensure_collection(client, name)
         to_index, stale = sync_plan(chunks, existing_ids(client, name))

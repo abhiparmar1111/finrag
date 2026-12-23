@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     collection: str = "finrag_chunks"
     embed_header: bool = True
 
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_candidates: int = Field(default=30, gt=0)
+
+    qdrant_url: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:
