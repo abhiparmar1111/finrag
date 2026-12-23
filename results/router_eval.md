@@ -1,29 +1,25 @@
-# Numeric Router Evaluation
+# Numeric router evaluation
 
-Git commit: `ecc6995`
-
-Labels: `results/numeric_labels.csv`
-
-Predictions: `is_numeric(question)`
+Commit `00fafec`; labels `results/numeric_labels.csv`; rules `finrag.retrieval.router`.
 
 ### Tune split
 
 | Metric | Value |
-|---|---:|
-| TP | 25 |
-| FP | 1 |
-| TN | 7 |
-| FN | 17 |
-| Precision | 0.9615 |
-| Recall | 0.5952 |
+| --- | ---: |
+| TP | 42 |
+| FP | 3 |
+| TN | 5 |
+| FN | 0 |
+| Precision | 0.933 |
+| Recall | 1.000 |
 
 ### Report split
 
 | Metric | Value |
-|---|---:|
-| TP | 43 |
-| FP | 4 |
-| TN | 19 |
-| FN | 34 |
-| Precision | 0.9149 |
-| Recall | 0.5584 |
+| --- | ---: |
+| TP | 70 |
+| FP | 8 |
+| TN | 15 |
+| FN | 7 |
+| Precision | 0.897 |
+| Recall | 0.909 |
