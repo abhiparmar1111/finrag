@@ -1,6 +1,6 @@
 # Retrieval comparisons: report_final
 
-Data from commit `e3b2e1e`; comparisons computed at `e3b2e1e-dirty`.
+Data from commit `e3b2e1e`; comparisons computed at `9321d9f`.
 
 Positive differences favour setup A; negative differences favour setup B.
 
