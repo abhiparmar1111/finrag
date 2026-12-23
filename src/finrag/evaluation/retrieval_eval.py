@@ -7,7 +7,7 @@ import math
 import statistics as st
 import subprocess
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from finrag.evaluation.download import QUESTIONS_FILE
@@ -104,7 +104,12 @@ def git_revision() -> str:
 
 
 def write_results(
-    name: str, rows: list[EvalRow], summary: list[dict[str, str | float | int]], revision: str
+    name: str,
+    rows: list[EvalRow],
+    summary: list[dict[str, str | float | int]],
+    revision: str,
+    reranker_model: str,
+    candidates: str,
 ) -> Path:
     """Per-question CSV, summary CSV and a Markdown table. Return the Markdown path."""
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -122,9 +127,10 @@ def write_results(
         writer.writerows(summary)
 
     lines = [
-        f"# Retrieval results: {name} split",
+        f"# Retrieval results: {name}",
         "",
         f"Commit `{revision}`; {summary[0]['n']} questions per row; page-level metrics.",
+        f"Reranker `{reranker_model}`; candidate pool {candidates}.",
         "",
         "| Scope | Setup | Recall@5 | Recall@10 | MRR@10 | Pool recall | p50 ms | p95 ms |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -146,6 +152,9 @@ def main() -> None:
     parser.add_argument("--split", choices=["tune", "report"], required=True)
     parser.add_argument("--setups", nargs="+", choices=list(SETUPS), default=list(SETUPS))
     parser.add_argument("--tag", default="baseline", help="name for this run's result files")
+    parser.add_argument(
+        "--candidates", type=int, default=None, help="override the candidate pool size"
+    )
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -163,7 +172,13 @@ def main() -> None:
         for q in load_questions(settings.data_dir / "raw" / "financebench" / QUESTIONS_FILE)
         if q.financebench_id in wanted
     ]
-
+    configs = {
+        name: SETUPS[name]
+        if args.candidates is None
+        else replace(SETUPS[name], candidates=args.candidates)
+        for name in args.setups
+    }
+    pool_sizes = ", ".join(sorted({str(c.candidates) for c in configs.values()}))
     client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
         n_points = check_ready(client, settings.collection)
@@ -175,13 +190,20 @@ def main() -> None:
             for scope in SCOPES:
                 doc_name = question.doc_name if scope == "single" else None
                 for setup in args.setups:
-                    result = retriever.search(question.question, SETUPS[setup], doc_name=doc_name)
+                    result = retriever.search(question.question, configs[setup], doc_name=doc_name)
                     rows.append(score(question, scope, setup, result))
             logger.info("[%d/%d] %s", i, len(questions), question.financebench_id)
     finally:
         client.close()
 
-    path = write_results(f"{args.split}_{args.tag}", rows, summarize(rows), revision)
+    path = write_results(
+        f"{args.split}_{args.tag}",
+        rows,
+        summarize(rows),
+        revision,
+        reranker_model=settings.reranker_model,
+        candidates=pool_sizes,
+    )
     print(path.read_text(encoding="utf-8"))
 
 
