@@ -179,12 +179,6 @@ def write_results(
         "",
         *table_lines(numeric_summary),
     ]
-    for s in summary:
-        lines.append(
-            f"| {s['scope']} | {s['setup']} | {s['recall@5']:.3f} | {s['recall@10']:.3f} | "
-            f"{s['mrr@10']:.3f} | {s['pool_recall']:.3f} | {s['latency_p50_ms']:.0f} | "
-            f"{s['latency_p95_ms']:.0f} |"
-        )
     path = RESULTS_DIR / f"retrieval_{name}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

@@ -124,6 +124,7 @@ def test_write_results_records_given_revision(
     )
 
     text = path.read_text(encoding="utf-8")
+    assert text.count("| Scope | Setup |") == 2
 
     assert "Commit `abc1234`" in text
     assert text.rstrip().endswith("| 10 | 10 |")
