@@ -81,7 +81,8 @@ def main() -> None:
             pool = retriever.search(q.question, SETUPS["dense"]).candidates
             pool_pages = {(h.chunk.doc_name, h.chunk.page) for h in pool}
 
-            if not pool_pages & q.evidence_pages:
+            missing = q.evidence_pages - pool_pages
+            if missing:
                 pool_misses += 1
 
             vector = retriever.embed_dense(q.question)
@@ -115,7 +116,7 @@ def main() -> None:
             f"[all filings] gold filing among dense's top {TOP_FILINGS} filings: "
             f"{gold_filing_found}/{len(questions)}"
         )
-        print("[all filings] questions where the route adds a NEW gold page:")
+        print("[all filings] questions with a gold page missing from the pool:")
         for key, count in new_gold.items():
             print(f"    {key:>22}: {count}/{pool_misses}")
 

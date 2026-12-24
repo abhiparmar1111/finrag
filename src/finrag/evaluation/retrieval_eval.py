@@ -193,6 +193,9 @@ def main() -> None:
     parser.add_argument(
         "--candidates", type=int, default=None, help="override the candidate pool size"
     )
+    parser.add_argument(
+        "--table-candidates", type=int, default=None, help="override the table route's pool size"
+    )
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -211,12 +214,14 @@ def main() -> None:
         if q.financebench_id in wanted
     ]
     labels = numeric_labels()
-    configs = {
-        name: SETUPS[name]
-        if args.candidates is None
-        else replace(SETUPS[name], candidates=args.candidates)
-        for name in args.setups
-    }
+    configs = {name: SETUPS[name] for name in args.setups}
+    if args.candidates is not None:
+        configs = {n: replace(c, candidates=args.candidates) for n, c in configs.items()}
+    if args.table_candidates is not None:
+        configs = {
+            n: replace(c, table_candidates=args.table_candidates) if c.table_route != "off" else c
+            for n, c in configs.items()
+        }
     pool_sizes = ", ".join(sorted({str(c.candidates) for c in configs.values()}))
     client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
     try:
