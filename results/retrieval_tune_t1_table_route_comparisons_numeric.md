@@ -1,6 +1,6 @@
 # Retrieval comparisons: tune_t1_table_route (numeric questions)
 
-Data from commit `1e9792a`; comparisons computed at `6d0af6a-dirty`.
+Data from commit `1e9792a`; comparisons computed at `0a00c5a`.
 
 Positive differences favour setup A; negative differences favour setup B.
 
