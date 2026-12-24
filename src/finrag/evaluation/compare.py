@@ -132,10 +132,11 @@ def render_markdown(
     data_commit: str,
     comparison_commit: str,
     run_name: str,
+    subset: str,
 ) -> str:
     """Render comparisons as a Markdown report."""
     lines = [
-        f"# Retrieval comparisons: {run_name}",
+        f"# Retrieval comparisons: {run_name} ({subset} questions)",
         "",
         f"Data from commit `{data_commit}`; comparisons computed at `{comparison_commit}`.",
         "",
@@ -173,15 +174,31 @@ def main(argv: list[str] | None = None) -> None:
         metavar="A:B",
         help="setup pairs to compare (default: the baseline pairs)",
     )
+    parser.add_argument(
+        "--subset",
+        choices=("all", "numeric"),
+        default="all",
+        help="Question subset to compare.",
+    )
+
     args = parser.parse_args(argv)
 
     input_path = RESULTS_DIR / f"retrieval_{args.run}_per_question.csv"
-    output_path = RESULTS_DIR / f"retrieval_{args.run}_comparisons.md"
 
     if not input_path.exists():
         raise FileNotFoundError(f"Evaluation CSV not found: {input_path}")
 
     rows = read_rows(input_path)
+
+    if args.subset == "numeric":
+        if not rows or "numeric" not in rows[0]:
+            raise ValueError(f"{input_path} has no numeric column; rerun the evaluation")
+
+        rows = [row for row in rows if row["numeric"] == "True"]
+
+        if not rows:
+            raise ValueError(f"No numeric questions found in {input_path}")
+
     groups = group_metrics(rows)
     comparisons = compare_rows(groups, pairs=tuple(args.pairs))
 
@@ -193,7 +210,11 @@ def main(argv: list[str] | None = None) -> None:
         data_commit,
         comparison_commit,
         args.run,
+        args.subset,
     )
+
+    suffix = "" if args.subset == "all" else f"_{args.subset}"
+    output_path = RESULTS_DIR / f"retrieval_{args.run}_comparisons{suffix}.md"
 
     output_path.write_text(markdown, encoding="utf-8")
 
