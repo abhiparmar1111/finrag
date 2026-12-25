@@ -1,6 +1,6 @@
 # Retrieval comparisons: tune_t3_table50 (numeric questions)
 
-Data from commit `340acea-dirty`; comparisons computed at `fd7d3d9-dirty`.
+Data from commit `a856c37`; comparisons computed at `a856c37-dirty`.
 
 Positive differences favour setup A; negative differences favour setup B.
 
