@@ -42,6 +42,7 @@ class OpenAICompatible:
             timeout=timeout_s,
             max_retries=max_retries,
         )
+        self.last_tokens: int | None = None
 
     @property
     def params(self) -> dict[str, object]:
@@ -51,6 +52,7 @@ class OpenAICompatible:
         response = self._client.chat.completions.create(
             model=self.name, messages=messages, temperature=self.temperature
         )
+        self.last_tokens = response.usage.total_tokens if response.usage else None
         content = response.choices[0].message.content
         if not content:
             raise RuntimeError(f"{self.name} returned an empty reply")
