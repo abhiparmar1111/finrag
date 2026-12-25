@@ -1,6 +1,6 @@
 # Retrieval comparisons: report_final_step6 (numeric questions)
 
-Data from commit `44f626d`; comparisons computed at `144f98f-dirty`.
+Data from commit `44f626d`; comparisons computed at `95c1c8d`.
 
 Positive differences favour setup A; negative differences favour setup B.
 
