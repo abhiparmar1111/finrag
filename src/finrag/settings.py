@@ -39,6 +39,11 @@ class Settings(BaseSettings):
 
     qdrant_url: str | None = None
 
+    answer_setup: str = "dense_rerank"
+    answer_context_chunks: int = Field(default=8, gt=0)
+    llm_timeout_s: float = Field(default=60.0, gt=0)
+    llm_max_retries: int = Field(default=5, ge=0)
+
 
 @lru_cache
 def get_settings() -> Settings:
