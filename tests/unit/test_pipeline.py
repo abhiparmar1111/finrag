@@ -1,13 +1,13 @@
 """Unit tests for the retrieval pipeline, with fake embedders and a fake reranker."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 import pytest
 from qdrant_client import QdrantClient, models
 from tests.unit.conftest import SMALL_INDEX
 
-from finrag.retrieval.pipeline import SETUPS, RetrievalConfig, Retriever
-from finrag.schemas import Chunk
+from finrag.retrieval.pipeline import SETUPS, RetrievalConfig, Retriever, add_new
+from finrag.schemas import Chunk, SearchHit
 
 
 class PreferDocB:
@@ -17,7 +17,11 @@ class PreferDocB:
         return [1.0 if doc.startswith("B ") else 0.0 for doc in documents]
 
 
-def make_retriever(client: QdrantClient, reranker: PreferDocB | None = None) -> Retriever:
+def make_retriever(
+    client: QdrantClient,
+    reranker: PreferDocB | None = None,
+    router: Callable[[str], bool] = lambda question: False,
+) -> Retriever:
     return Retriever(
         client=client,
         collection=SMALL_INDEX,
@@ -25,6 +29,7 @@ def make_retriever(client: QdrantClient, reranker: PreferDocB | None = None) -> 
         embed_sparse=lambda question: models.SparseVector(indices=[2], values=[1.0]),
         reranker=reranker,
         with_header=False,
+        router=router,
     )
 
 
@@ -80,3 +85,58 @@ def test_rerank_without_model_raises(small_index: tuple[QdrantClient, list[Chunk
 
     with pytest.raises(ValueError):
         make_retriever(client).search("q", SETUPS["hybrid_rerank"])
+
+
+def hit(chunk_id: str) -> SearchHit:
+    chunk = Chunk(
+        chunk_id=chunk_id, doc_name="A", company="C", page=0, kind="table", text="t", n_tokens=12
+    )
+    return SearchHit(chunk=chunk, score=1.0)
+
+
+def test_add_new_keeps_pool_order_and_skips_duplicates() -> None:
+    merged = add_new([hit("a"), hit("b")], [hit("b"), hit("c"), hit("c")])
+
+    assert [h.chunk.chunk_id for h in merged] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    ("setup", "router_says", "expected"),
+    [
+        ("dense_rerank", True, False),  # route off: the router is never asked
+        ("dense_rerank_table", False, False),  # router says text
+        ("dense_rerank_table", True, True),  # router says numeric
+        ("dense_rerank_table_all", False, True),  # always: the router is ignored
+    ],
+)
+def test_table_route_decision(
+    small_index: tuple[QdrantClient, list[Chunk]], setup: str, router_says: bool, expected: bool
+) -> None:
+    client, _ = small_index
+    retriever = make_retriever(client, PreferDocB(), router=lambda question: router_says)
+
+    result = retriever.search("q", SETUPS[setup])
+
+    assert result.routed is expected
+    assert ("table" in result.timings_ms) is expected
+
+
+def test_table_route_requires_reranking() -> None:
+    with pytest.raises(ValueError):
+        RetrievalConfig(
+            "invalid",
+            bm25=False,
+            dense=True,
+            table_route="router",
+        )
+
+
+def test_table_candidates_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        RetrievalConfig(
+            "invalid",
+            bm25=False,
+            dense=True,
+            rerank=True,
+            table_candidates=0,
+        )
