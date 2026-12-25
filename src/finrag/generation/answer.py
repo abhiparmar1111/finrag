@@ -13,6 +13,8 @@ from finrag.settings import Settings
 
 _CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
+_LENTICULAR_RE = re.compile(r"【(\d+)(?:†[^】]*)?】")
+
 
 @dataclass(frozen=True)
 class Citation:
@@ -34,6 +36,12 @@ class Answer:
     refused: bool
     context: list[SearchHit]
     timings_ms: dict[str, float]
+    reformatted_citations: int = 0
+
+
+def normalize_citations(text: str) -> str:
+    """Rewrite 【3†L1-L4】-style references, which some models emit, as [3]."""
+    return _LENTICULAR_RE.sub(lambda m: f"[{m.group(1)}]", text)
 
 
 def parse_citations(text: str, context: list[SearchHit]) -> tuple[list[Citation], list[int]]:
@@ -61,7 +69,8 @@ def generate(question: str, hits: list[SearchHit], model: ChatModel, k: int) -> 
     context = hits[:k]
     messages = build_messages(question, context_blocks(context, k))
     start = time.perf_counter()
-    text = model.complete(messages)
+    raw = model.complete(messages)
+    text = normalize_citations(raw)
     llm_ms = (time.perf_counter() - start) * 1000
     citations, invalid = parse_citations(text, context)
     return Answer(
@@ -72,6 +81,7 @@ def generate(question: str, hits: list[SearchHit], model: ChatModel, k: int) -> 
         refused=is_refusal(text),
         context=context,
         timings_ms={"llm": llm_ms},
+        reformatted_citations=len(_LENTICULAR_RE.findall(raw)),
     )
 
 

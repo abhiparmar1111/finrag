@@ -4,7 +4,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from finrag.schemas import SearchHit
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 NOT_FOUND = "Not found in the filing."
 
@@ -12,12 +12,16 @@ SYSTEM_PROMPT = f"""You answer questions about SEC filings using only the number
 
 Rules:
 1. Use only facts stated in the context blocks. Do not use outside knowledge.
-2. Cite every fact with its block number in square brackets, for example [2] or [1][3].
+2. Cite every fact with its block number in square brackets only, for example [2] or [1][3].
+   Do not use any other citation style.
 3. For ratios, changes and other calculations, write the formula, the numbers you used
    with their citations, and the result.
 4. State the fiscal period of every number you use (for example "FY2022").
-5. If the blocks do not contain the answer, reply exactly: {NOT_FOUND}
-6. Be concise."""
+5. Answer for exactly the scope the question asks about (for example the whole company,
+   not one segment or region) unless the question names a narrower one.
+6. If the blocks do not contain the answer, reply exactly: {NOT_FOUND}
+7. Write plain text. Do not use LaTeX.
+8. Be concise."""
 
 
 def display_page(page: int) -> int:

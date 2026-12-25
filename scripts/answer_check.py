@@ -73,9 +73,13 @@ def main() -> None:
         "--pause", type=float, default=40.0, help="seconds to wait after each uncached LLM call"
     )
     parser.add_argument("--force", action="store_true", help="overwrite an existing sheet")
+    parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
-    if OUTPUT.exists() and not args.force:
-        parser.error(f"{OUTPUT} exists and may hold your hand labels; use --force to replace it")
+    if args.output.exists() and not args.force:
+        parser.error(
+            f"{args.output} exists and may hold your hand labels; "
+            "choose another --output path or use --force to replace it"
+        )
 
     settings = get_settings()
     tune, _ = load_split()
@@ -123,11 +127,11 @@ def main() -> None:
         "| Correct (yes/partly/no) | Citations right (yes/no) | Note |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
         "\n".join([*header, *rows, "", "## Details", "", *blocks]).rstrip() + "\n", encoding="utf-8"
     )
-    print(f"\nWrote {OUTPUT}")
+    print(f"\nWrote {args.output}")
 
 
 if __name__ == "__main__":

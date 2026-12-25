@@ -2,7 +2,13 @@
 
 from openai.types.chat import ChatCompletionMessageParam
 
-from finrag.generation.answer import Citation, generate, is_refusal, parse_citations
+from finrag.generation.answer import (
+    Citation,
+    generate,
+    is_refusal,
+    normalize_citations,
+    parse_citations,
+)
 from finrag.schemas import Chunk, SearchHit
 
 
@@ -68,3 +74,15 @@ def test_generate_uses_top_k_and_checks_citations() -> None:
     assert not answer.refused
     assert "[3]" not in str(model.sent[1]["content"])
     assert "llm" in answer.timings_ms
+
+
+def test_lenticular_citations_are_normalised() -> None:
+    assert normalize_citations("rev $6,489M【3†L1-L4】 and 【1】") == ("rev $6,489M[3] and [1]")
+
+
+def test_generate_normalises_and_counts_reformatted_citations() -> None:
+    answer = generate("q", CONTEXT, FixedReply("x【2†L1-L4】 y [1]"), k=3)
+
+    assert answer.text == "x[2] y [1]"
+    assert [c.number for c in answer.citations] == [2, 1]
+    assert answer.reformatted_citations == 1
