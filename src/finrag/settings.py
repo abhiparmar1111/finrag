@@ -21,9 +21,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_base_url: str = Field(min_length=1)
     llm_api_key: SecretStr
-    llm_model: str = ""
+    llm_model: str = Field(min_length=1)
     data_dir: Path = Path("data")
 
     embed_model: str = "BAAI/bge-small-en-v1.5"
@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     rerank_candidates: int = Field(default=30, gt=0)
 
     qdrant_url: str | None = None
+
+    answer_setup: str = "dense_rerank"
+    answer_context_chunks: int = Field(default=8, gt=0)
+    llm_timeout_s: float = Field(default=60.0, gt=0)
+    llm_max_retries: int = Field(default=5, ge=0)
 
 
 @lru_cache
