@@ -21,9 +21,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_base_url: str = Field(min_length=1)
     llm_api_key: SecretStr
-    llm_model: str = ""
+    llm_model: str = Field(min_length=1)
     data_dir: Path = Path("data")
 
     embed_model: str = "BAAI/bge-small-en-v1.5"
