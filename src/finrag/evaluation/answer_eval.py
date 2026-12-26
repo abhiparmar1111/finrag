@@ -340,15 +340,20 @@ def judge_run(args: argparse.Namespace) -> int:
                     return EXIT_RATE_LIMITED
                 f.write(record.model_dump_json() + "\n")
                 f.flush()
+                # report verdicts stay hidden until the blind hand labels are done (8.5)
+                shown = record.verdict if args.split == "tune" else "judged"
                 logger.info(
                     "[%d/%d] %s %s -> %s",
                     i,
                     len(todo),
                     answer.question_id,
                     answer.setup,
-                    record.verdict,
+                    shown,
                 )
 
+    if args.split == "report":
+        logger.info("no review sheet for report answers: hand labels must be blind (step 8.5)")
+        return 0
     sheet = write_review(args.split, args.tag)
     if sheet is None:
         logger.warning(
