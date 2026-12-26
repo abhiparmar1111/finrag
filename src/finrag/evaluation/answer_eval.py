@@ -2,10 +2,11 @@
 
 import argparse
 import logging
+import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal
 
 from openai import RateLimitError
 from pydantic import BaseModel
@@ -43,9 +44,6 @@ class KeyedRecord(BaseModel):
         return (self.question_id, self.scope, self.setup, self.k)
 
 
-RecordT = TypeVar("RecordT", bound=KeyedRecord)
-
-
 class AnswerRecord(KeyedRecord):
     """One generated answer with everything needed to judge and analyse it later."""
 
@@ -58,7 +56,7 @@ class AnswerRecord(KeyedRecord):
     reference: str
     text: str
     refused: bool
-    citations: list[tuple[int, str, int]]
+    citations: list[tuple[int, str, int]]  # (number, doc_name, 0-based page)
     invalid_citations: list[int]
     reformatted_citations: int
     context_pages: list[tuple[str, int]]
@@ -87,6 +85,25 @@ def answers_path(split: str, tag: str) -> Path:
 
 def judgements_path(split: str, tag: str) -> Path:
     return RESULTS_DIR / f"judgements_{split}_{tag}.jsonl"
+
+
+def review_path(split: str, tag: str) -> Path:
+    return RESULTS_DIR / f"judge_review_{split}_{tag}.md"
+
+
+_FILLED_LABEL_RE = re.compile(r"^\*\*Agree\? \(yes/no\):\*\* *\S", re.MULTILINE)
+
+
+def has_hand_labels(path: Path) -> bool:
+    """True if a review sheet already holds at least one yes/no written by hand."""
+    return path.exists() and _FILLED_LABEL_RE.search(path.read_text(encoding="utf-8")) is not None
+
+
+def stale_judges(
+    judged: list[JudgementRecord], judge_model: str, version: str
+) -> set[tuple[str, str]]:
+    """(judge model, rubric version) pairs in a judgement file that differ from the current ones."""
+    return {(j.judge_model, j.judge_version) for j in judged} - {(judge_model, version)}
 
 
 def read_records[RecordT: KeyedRecord](path: Path, record_type: type[RecordT]) -> list[RecordT]:
@@ -244,8 +261,14 @@ def judge_one(model: ChatModel, answer: AnswerRecord, judge_model: str) -> Judge
     )
 
 
-def write_review(split: str, tag: str) -> Path:
-    """A Markdown sheet of every verdict next to its question, reference and answer."""
+def write_review(split: str, tag: str) -> Path | None:
+    """A Markdown sheet of every verdict next to its question, reference and answer.
+
+    A sheet that already holds hand labels is never overwritten (returns None).
+    """
+    path = review_path(split, tag)
+    if has_hand_labels(path):
+        return None
     answers = {a.key(): a for a in read_records(answers_path(split, tag), AnswerRecord)}
     judged = read_records(judgements_path(split, tag), JudgementRecord)
     counts = Counter(j.verdict for j in judged)
@@ -274,7 +297,6 @@ def write_review(split: str, tag: str) -> Path:
             "**Agree? (yes/no):** ",
             "",
         ]
-    path = RESULTS_DIR / f"judge_review_{split}_{tag}.md"
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return path
 
@@ -291,7 +313,18 @@ def judge_run(args: argparse.Namespace) -> int:
     settings = get_settings()
     answers = read_records(answers_path(args.split, args.tag), AnswerRecord)
     out = judgements_path(args.split, args.tag)
-    done = done_keys(out)
+    existing = read_records(out, JudgementRecord)
+    stale = stale_judges(existing, str(settings.judge_model), JUDGE_VERSION)
+    if stale:
+        logger.error(
+            "%s holds verdicts from %s, not %s/%s; move it (and its review sheet) aside first",
+            out,
+            sorted(stale),
+            settings.judge_model,
+            JUDGE_VERSION,
+        )
+        return 2
+    done = {j.key() for j in existing}
     todo = [a for a in answers if a.key() not in done]
     logger.info("%d verdicts already in %s; %d to go", len(done), out, len(todo))
 
@@ -316,7 +349,14 @@ def judge_run(args: argparse.Namespace) -> int:
                     record.verdict,
                 )
 
-    logger.info("review sheet: %s", write_review(args.split, args.tag))
+    sheet = write_review(args.split, args.tag)
+    if sheet is None:
+        logger.warning(
+            "%s has your hand labels, so it was not overwritten",
+            review_path(args.split, args.tag),
+        )
+    else:
+        logger.info("review sheet: %s", sheet)
     return 0
 
 

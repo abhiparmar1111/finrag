@@ -2,9 +2,20 @@
 
 from pathlib import Path
 
+import pytest
 from openai.types.chat import ChatCompletionMessageParam
 
-from finrag.evaluation.answer_eval import AnswerRecord, done_keys, judge_one, to_record
+from finrag.evaluation import answer_eval
+from finrag.evaluation.answer_eval import (
+    AnswerRecord,
+    JudgementRecord,
+    done_keys,
+    has_hand_labels,
+    judge_one,
+    stale_judges,
+    to_record,
+    write_review,
+)
 from finrag.evaluation.financebench import Evidence, Question
 from finrag.generation.answer import Answer, Citation
 from finrag.schemas import Chunk, SearchHit
@@ -17,7 +28,12 @@ QUESTION = Question(
     company="C",
     doc_name="D",
     evidence=(
-        Evidence(evidence_text="e", doc_name="D", evidence_page_num=5, evidence_text_full_page="e"),
+        Evidence(
+            evidence_text="e",
+            doc_name="D",
+            evidence_page_num=5,
+            evidence_text_full_page="e",
+        ),
     ),
 )
 
@@ -120,3 +136,41 @@ def test_judge_verdict_and_unreadable_replies() -> None:
     assert (ok.verdict, ok.reason) == ("incorrect", "wrong year")
     assert bad.verdict == "judge_error"
     assert ok.key() == record([5]).key()
+
+
+def verdict(judge_model: str = "judge", version: str = "v2") -> JudgementRecord:
+    return JudgementRecord(
+        question_id="q1",
+        scope="single",
+        setup="dense_rerank",
+        k=8,
+        verdict="correct",
+        reason="r",
+        judge_model=judge_model,
+        judge_version=version,
+    )
+
+
+def test_stale_judges_flags_another_rubric_or_model() -> None:
+    assert stale_judges([verdict()], "judge", "v2") == set()
+    assert stale_judges([], "judge", "v2") == set()
+    assert stale_judges([verdict(version="v1")], "judge", "v2") == {("judge", "v1")}
+    assert stale_judges([verdict(judge_model="other")], "judge", "v2") == {("other", "v2")}
+
+
+def test_review_sheet_with_hand_labels_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(answer_eval, "RESULTS_DIR", tmp_path)
+    (tmp_path / "answers_tune_t.jsonl").write_text(record([5]).model_dump_json() + "\n")
+    (tmp_path / "judgements_tune_t.jsonl").write_text(verdict().model_dump_json() + "\n")
+
+    sheet = write_review("tune", "t")
+    assert sheet is not None
+    assert not has_hand_labels(sheet)
+
+    labelled = sheet.read_text().replace("**Agree? (yes/no):**", "**Agree? (yes/no):** no")
+    sheet.write_text(labelled)
+    assert has_hand_labels(sheet)
+    assert write_review("tune", "t") is None
+    assert sheet.read_text() == labelled

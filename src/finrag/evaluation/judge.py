@@ -12,20 +12,26 @@ from finrag.generation.llm import ChatModel, OpenAICompatible
 from finrag.generation.rate_limit import RateLimiter, ThrottledModel
 from finrag.settings import Settings
 
-JUDGE_VERSION = "v1"
+JUDGE_VERSION = "v2"
 
 JUDGE_PROMPT = """You grade an answer to a question about a company's SEC filing by comparing it
 with a reference answer. Use only the reference; do not use outside knowledge.
 
-The answer is CORRECT when its final conclusion and the key figures the question asks for
-agree with the reference. Rules:
+An ASKED FIGURE is a number the question itself requests ("what is", "how much", "calculate",
+"round to"). A question that asks for a judgement (yes/no, which, why, what drove, the nature
+of) asks for no figure unless it names one.
+
+The answer is CORRECT when its final conclusion and every asked figure agree with the reference.
+Rules:
 1. Numbers agree if they are equal after rounding to the reference's precision, or within 1%
    of each other. Convert units and scale first (thousands, millions, billions; % and ratio).
-2. For yes/no questions the yes/no must match. Supporting figures must also agree when the
-   reference states them and the question asks for them.
-3. Extra correct detail is fine. A wrong or contradicting key figure makes the answer INCORRECT.
-4. A different method that reaches the same conclusion is CORRECT only if the question does not
-   ask for a specific figure or method.
+2. For yes/no questions the yes/no must match.
+3. Extra correct detail is fine. A wrong asked figure makes the answer INCORRECT. Any other
+   figure makes it INCORRECT only if it is the same quantity, for the same period, as a figure
+   in the reference and has a different value.
+4. When no figure or method is asked, the answer may support its conclusion with different
+   metrics or figures from the reference's; do not require the reference's supporting figures.
+   If a specific figure or method is asked, the answer must give that figure.
 5. An answer about a different scope (a segment instead of the whole company, another period)
    is INCORRECT.
 
