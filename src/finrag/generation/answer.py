@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from finrag.generation.cache import CachedModel, DiskCache
 from finrag.generation.llm import ChatModel, OpenAICompatible
 from finrag.generation.prompt import NOT_FOUND, build_messages, context_blocks
+from finrag.generation.rate_limit import RateLimiter, ThrottledModel
 from finrag.retrieval.pipeline import RetrievalConfig, Retriever
 from finrag.schemas import SearchHit
 from finrag.settings import Settings
@@ -101,13 +102,18 @@ def answer_question(
     )
 
 
-def build_chat_model(settings: Settings) -> CachedModel:
-    """The configured provider and model, wrapped in the disk cache."""
-    model = OpenAICompatible(
+def build_chat_model(settings: Settings, limiter: RateLimiter | None = None) -> CachedModel:
+    """The configured provider and model, optionally rate-limited, wrapped in the disk cache.
+
+    The limiter sits inside the cache, so only calls that miss the cache wait for it.
+    """
+    model: ChatModel = OpenAICompatible(
         base_url=str(settings.llm_base_url),
         api_key=settings.llm_api_key,
         model=settings.llm_model,
         timeout_s=settings.llm_timeout_s,
         max_retries=settings.llm_max_retries,
     )
+    if limiter is not None:
+        model = ThrottledModel(model, limiter)
     return CachedModel(model, DiskCache(settings.data_dir / "cache" / "llm"))

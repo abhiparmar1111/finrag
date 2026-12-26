@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     llm_timeout_s: float = Field(default=60.0, gt=0)
     llm_max_retries: int = Field(default=5, ge=0)
 
+    llm_rpm: int = Field(default=10, gt=0)
+    llm_tpm: int = Field(default=8000, gt=0)
+
 
 @lru_cache
 def get_settings() -> Settings:
