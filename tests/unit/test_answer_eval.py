@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from finrag.evaluation.answer_eval import AnswerRecord, done_keys, to_record
+from openai.types.chat import ChatCompletionMessageParam
+
+from finrag.evaluation.answer_eval import AnswerRecord, done_keys, judge_one, to_record
 from finrag.evaluation.financebench import Evidence, Question
 from finrag.generation.answer import Answer, Citation
 from finrag.schemas import Chunk, SearchHit
@@ -77,3 +79,44 @@ def test_done_keys_reads_back_what_was_written(tmp_path: Path) -> None:
 
     assert done_keys(path) == {("q1", "single", "dense_rerank", 8)}
     assert done_keys(tmp_path / "missing.jsonl") == set()
+
+
+class Grader:
+    """Fake judge model with a set reply; counts calls."""
+
+    name = "judge"
+
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+        self.calls = 0
+
+    @property
+    def params(self) -> dict[str, object]:
+        return {}
+
+    def complete(self, messages: list[ChatCompletionMessageParam]) -> str:
+        self.calls += 1
+        return self.reply
+
+
+def test_refusals_are_judged_by_code_without_a_call() -> None:
+    refused = record([5]).model_copy(update={"refused": True})
+    grader = Grader('{"verdict": "correct", "reason": "x"}')
+
+    verdict = judge_one(grader, refused, "judge")
+
+    assert verdict.verdict == "refused"
+    assert grader.calls == 0
+
+
+def test_judge_verdict_and_unreadable_replies() -> None:
+    ok = judge_one(
+        Grader('```json\n{"verdict": "incorrect", "reason": "wrong year"}\n```'),
+        record([5]),
+        "judge",
+    )
+    bad = judge_one(Grader("I think it is right."), record([5]), "judge")
+
+    assert (ok.verdict, ok.reason) == ("incorrect", "wrong year")
+    assert bad.verdict == "judge_error"
+    assert ok.key() == record([5]).key()

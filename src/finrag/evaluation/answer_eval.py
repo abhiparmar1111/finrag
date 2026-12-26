@@ -1,19 +1,23 @@
-"""Answer evaluation, stage 1: generate answers for a split and setups, resumably, into JSONL."""
+"""Answer evaluation: generate answers, judge them, resumably, as JSONL files in results/."""
 
 import argparse
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
+from typing import Literal, TypeVar
 
 from openai import RateLimitError
 from pydantic import BaseModel
 
 from finrag.evaluation.download import QUESTIONS_FILE
 from finrag.evaluation.financebench import Question, load_questions
+from finrag.evaluation.judge import JUDGE_VERSION, JudgeError, build_judge_model, judge
 from finrag.evaluation.provenance import git_revision
 from finrag.evaluation.retrieval_eval import numeric_labels
 from finrag.evaluation.split import load_split
 from finrag.generation.answer import Answer, answer_question, build_chat_model
+from finrag.generation.llm import ChatModel
 from finrag.generation.prompt import PROMPT_VERSION
 from finrag.generation.rate_limit import RateLimiter
 from finrag.indexing.qdrant_store import check_ready, open_client
@@ -27,14 +31,25 @@ SCOPES = ("single", "all")
 EXIT_RATE_LIMITED = 3
 
 
-class AnswerRecord(BaseModel):
-    """One generated answer with everything needed to judge and analyse it later."""
+class KeyedRecord(BaseModel):
+    """Fields that identify one answer: the same key in the answer and judgement files."""
 
     question_id: str
-    split: str
     scope: str
     setup: str
     k: int
+
+    def key(self) -> tuple[str, str, str, int]:
+        return (self.question_id, self.scope, self.setup, self.k)
+
+
+RecordT = TypeVar("RecordT", bound=KeyedRecord)
+
+
+class AnswerRecord(KeyedRecord):
+    """One generated answer with everything needed to judge and analyse it later."""
+
+    split: str
     model: str
     prompt_version: str
     revision: str
@@ -53,20 +68,40 @@ class AnswerRecord(BaseModel):
     retrieval_ms: float
     llm_ms: float
 
-    def key(self) -> tuple[str, str, str, int]:
-        return (self.question_id, self.scope, self.setup, self.k)
+
+Verdict = Literal["correct", "incorrect", "refused", "judge_error"]
+
+
+class JudgementRecord(KeyedRecord):
+    """The judge's verdict on one answer; refusals are decided by code, not by the judge."""
+
+    verdict: Verdict
+    reason: str
+    judge_model: str
+    judge_version: str
 
 
 def answers_path(split: str, tag: str) -> Path:
     return RESULTS_DIR / f"answers_{split}_{tag}.jsonl"
 
 
-def done_keys(path: Path) -> set[tuple[str, str, str, int]]:
-    """Keys already in the output file, so a stopped run resumes where it left off."""
+def judgements_path(split: str, tag: str) -> Path:
+    return RESULTS_DIR / f"judgements_{split}_{tag}.jsonl"
+
+
+def read_records[RecordT: KeyedRecord](path: Path, record_type: type[RecordT]) -> list[RecordT]:
+    """All records in a JSONL file (an empty list if it does not exist yet)."""
     if not path.exists():
-        return set()
+        return []
     with path.open(encoding="utf-8") as f:
-        return {AnswerRecord.model_validate_json(line).key() for line in f if line.strip()}
+        return [record_type.model_validate_json(line) for line in f if line.strip()]
+
+
+def done_keys(
+    path: Path, record_type: type[KeyedRecord] = KeyedRecord
+) -> set[tuple[str, str, str, int]]:
+    """Keys already in an output file, so a stopped run resumes where it left off."""
+    return {record.key() for record in read_records(path, record_type)}
 
 
 def to_record(
@@ -127,7 +162,7 @@ def generate(args: argparse.Namespace) -> int:
     k = args.k or settings.answer_context_chunks
 
     out = answers_path(args.split, args.tag)
-    done = done_keys(out)
+    done = done_keys(out, AnswerRecord)
     todo = [
         (q, scope, setup)
         for q in questions
@@ -186,6 +221,105 @@ def generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def judge_one(model: ChatModel, answer: AnswerRecord, judge_model: str) -> JudgementRecord:
+    """A refusal is recorded without a call; anything else goes to the judge."""
+    verdict: Verdict
+    if answer.refused:
+        verdict, reason = "refused", "refusal detected by code"
+    else:
+        try:
+            judgement = judge(model, answer.question, answer.reference, answer.text)
+            verdict, reason = judgement.verdict, judgement.reason
+        except JudgeError as exc:
+            verdict, reason = "judge_error", str(exc)
+    return JudgementRecord(
+        question_id=answer.question_id,
+        scope=answer.scope,
+        setup=answer.setup,
+        k=answer.k,
+        verdict=verdict,
+        reason=reason,
+        judge_model=judge_model,
+        judge_version=JUDGE_VERSION,
+    )
+
+
+def write_review(split: str, tag: str) -> Path:
+    """A Markdown sheet of every verdict next to its question, reference and answer."""
+    answers = {a.key(): a for a in read_records(answers_path(split, tag), AnswerRecord)}
+    judged = read_records(judgements_path(split, tag), JudgementRecord)
+    counts = Counter(j.verdict for j in judged)
+    lines = [
+        f"# Judge review: {split} {tag}",
+        "",
+        "  ".join(f"{v}={counts[v]}" for v in ("correct", "incorrect", "refused", "judge_error")),
+        "",
+    ]
+    for j in sorted(judged, key=lambda j: j.key()):
+        a = answers[j.key()]
+        quoted = "\n".join(f"> {line}" for line in a.text.splitlines())
+        lines += [
+            f"## {a.question_id} | {a.setup} | {a.scope} | judge: **{j.verdict}**",
+            "",
+            f"**Question:** {a.question}",
+            "",
+            f"**Reference:** {a.reference}",
+            "",
+            "**Answer:**",
+            "",
+            quoted,
+            "",
+            f"**Judge's reason:** {j.reason}",
+            "",
+            "**Agree? (yes/no):** ",
+            "",
+        ]
+    path = RESULTS_DIR / f"judge_review_{split}_{tag}.md"
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    return path
+
+
+def judge_run(args: argparse.Namespace) -> int:
+    """Judge every answer in the answer file that has no verdict yet; stop cleanly on limits."""
+    revision = git_revision()
+    if args.split == "report" and revision.endswith("-dirty"):
+        logger.error(
+            "commit your changes (including the judge prompt) before judging report answers"
+        )
+        return 2
+
+    settings = get_settings()
+    answers = read_records(answers_path(args.split, args.tag), AnswerRecord)
+    out = judgements_path(args.split, args.tag)
+    done = done_keys(out)
+    todo = [a for a in answers if a.key() not in done]
+    logger.info("%d verdicts already in %s; %d to go", len(done), out, len(todo))
+
+    if todo:
+        model = build_judge_model(settings, RateLimiter(settings.judge_rpm, settings.judge_tpm))
+        with out.open("a", encoding="utf-8") as f:
+            for i, answer in enumerate(todo, start=1):
+                try:
+                    record = judge_one(model, answer, str(settings.judge_model))
+                except RateLimitError as exc:
+                    logger.warning("judge limit reached after %d verdicts: %s", i - 1, exc)
+                    logger.warning("progress is saved; run the same command later to resume")
+                    return EXIT_RATE_LIMITED
+                f.write(record.model_dump_json() + "\n")
+                f.flush()
+                logger.info(
+                    "[%d/%d] %s %s -> %s",
+                    i,
+                    len(todo),
+                    answer.question_id,
+                    answer.setup,
+                    record.verdict,
+                )
+
+    logger.info("review sheet: %s", write_review(args.split, args.tag))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -197,10 +331,14 @@ def main(argv: list[str] | None = None) -> None:
     gen.add_argument("--scopes", nargs="+", choices=SCOPES, default=["single"])
     gen.add_argument("--tag", required=True, help="name of this run's answer file")
     gen.add_argument("--k", type=int, default=None, help="context chunks (default: settings)")
+    jud = sub.add_parser("judge", help="judge answers into results/judgements_<split>_<tag>.jsonl")
+    jud.add_argument("--split", choices=["tune", "report"], required=True)
+    jud.add_argument("--tag", required=True, help="the answer file's tag")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    sys.exit(generate(args))
+    commands = {"generate": generate, "judge": judge_run}
+    sys.exit(commands[args.command](args))
 
 
 if __name__ == "__main__":
