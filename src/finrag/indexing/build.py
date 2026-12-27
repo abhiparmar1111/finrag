@@ -19,11 +19,15 @@ EMBED_BATCH = 32
 
 
 def embedding_text(chunk: Chunk, with_header: bool) -> str:
-    """The text that gets embedded: optionally prefixed with the filing it comes from.
-    The stored payload keeps the original chunk text."""
+    """The text that is embedded, BM25-indexed and reranked, optionally behind a header.
+
+    v2 chunks carry their own header (`context`: filing, section, units); v1 chunks fall back
+    to company and doc name, exactly as before. The stored payload keeps the original text.
+    """
     if not with_header:
         return chunk.text
-    return f"{chunk.company} | {chunk.doc_name.replace('_', ' ')}\n{chunk.text}"
+    header = chunk.context or f"{chunk.company} | {chunk.doc_name.replace('_', ' ')}"
+    return f"{header}\n{chunk.text}"
 
 
 def sync_plan(chunks: list[Chunk], stored: set[str]) -> tuple[list[Chunk], set[str]]:
@@ -61,7 +65,7 @@ def main() -> None:
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = get_settings()
-    chunks = read_jsonl(settings.data_dir / "processed" / "chunks.jsonl", Chunk)
+    chunks = read_jsonl(settings.data_dir / "processed" / settings.chunks_file, Chunk)
     name = settings.collection
 
     client = open_client(settings.data_dir / "qdrant", settings.qdrant_url)
@@ -74,7 +78,7 @@ def main() -> None:
                 points_selector=models.PointIdsList(points=sorted(stale)),
                 wait=True,
             )
-            logger.info("deleted %d stale points not in chunks.jsonl", len(stale))
+            logger.info(f"deleted %d stale points not in {settings.chunks_file}", len(stale))
         logger.info(
             "%d of %d chunks to embed (header=%s)",
             len(to_index),
@@ -87,8 +91,10 @@ def main() -> None:
 
         stored = client.count(collection_name=name, exact=True).count
         if stored != len(chunks):
-            raise RuntimeError(f"collection has {stored} points but chunks.jsonl has {len(chunks)}")
-        logger.info("collection %r: %d points, matching chunks.jsonl", name, stored)
+            raise RuntimeError(
+                f"collection has {stored} points but {settings.chunks_file} has {len(chunks)}"
+            )
+        logger.info(f"collection %r: %d points, matching {settings.chunks_file}", name, stored)
     finally:
         client.close()
 

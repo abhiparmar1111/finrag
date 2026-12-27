@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     min_chunk_tokens: int = Field(default=10, ge=1)
 
     collection: str = "finrag_chunks"
+    chunks_file: str = "chunks.jsonl"
     embed_header: bool = True
 
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"

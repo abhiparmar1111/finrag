@@ -39,3 +39,22 @@ def test_sync_plan_nothing_to_do_when_in_sync() -> None:
     chunks = [chunk_with_id("a")]
 
     assert sync_plan(chunks, stored={"a"}) == ([], set())
+
+
+def test_embedding_text_prefers_the_chunk_header() -> None:
+    v1 = Chunk(
+        chunk_id="c",
+        doc_name="MICROSOFT_2016_10K",
+        company="Microsoft",
+        page=51,
+        kind="table",
+        text="| Total revenue | 85,320 |",
+        n_tokens=8,
+    )
+    v2 = v1.model_copy(update={"context": "Microsoft | 10-K FY2016 | Income Statements"})
+
+    assert embedding_text(v1, True) == "Microsoft | MICROSOFT 2016 10K\n| Total revenue | 85,320 |"
+    assert embedding_text(v2, True) == (
+        "Microsoft | 10-K FY2016 | Income Statements\n| Total revenue | 85,320 |"
+    )
+    assert embedding_text(v2, False) == v2.text
