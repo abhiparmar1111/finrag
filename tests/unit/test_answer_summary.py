@@ -96,15 +96,8 @@ def test_rates_count_refusals_as_wrong_and_skip_judge_errors() -> None:
     assert (s.refused_with_gold, s.refused_without_gold) == (1, 1)
 
 
-def test_llm_latency_uses_uncached_calls_only() -> None:
-    answers = [
-        answer("q1", "dense", llm_ms=2000.0),
-        answer("q2", "dense", llm_ms=4000.0),
-        answer("q3", "dense", cached=True, llm_ms=1.0),
-    ]
-    rows = join(answers, [verdict_for(a, "correct") for a in answers])
-
-    assert summarize_setup("dense", rows).llm_p50_ms == pytest.approx(3000.0)
+def test_percentiles() -> None:
+    assert percentile([1.0, 2.0, 3.0, 4.0, 5.0], 50) == pytest.approx(3.0)
     assert percentile([], 50) is None
     assert percentile([7.0], 95) == 7.0
 

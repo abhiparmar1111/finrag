@@ -109,8 +109,7 @@ class SetupSummary:
     invalid_citation_answers: int
     reformatted_citations: int
     retrieval_p50_ms: float | None
-    llm_p50_ms: float | None
-    llm_p95_ms: float | None
+    retrieval_p95_ms: float | None
 
 
 def summarize_setup(setup: str, rows: list[Graded]) -> SetupSummary:
@@ -118,7 +117,7 @@ def summarize_setup(setup: str, rows: list[Graded]) -> SetupSummary:
     answered = [r for r in graded if not r.answer.refused]
     numeric = [r for r in graded if r.answer.numeric]
     refused = [r for r in rows if r.answer.refused]
-    uncached = [r.answer.llm_ms for r in rows if not r.answer.cached]
+    retrieval = [r.answer.retrieval_ms for r in rows]
     return SetupSummary(
         setup=setup,
         n=len(rows),
@@ -132,9 +131,8 @@ def summarize_setup(setup: str, rows: list[Graded]) -> SetupSummary:
         gold_in_context=_rate(sum(r.answer.evidence_in_context for r in rows), len(rows)),
         invalid_citation_answers=sum(bool(r.answer.invalid_citations) for r in rows),
         reformatted_citations=sum(r.answer.reformatted_citations for r in rows),
-        retrieval_p50_ms=percentile([r.answer.retrieval_ms for r in rows], 50),
-        llm_p50_ms=percentile(uncached, 50),
-        llm_p95_ms=percentile(uncached, 95),
+        retrieval_p50_ms=percentile(retrieval, 50),
+        retrieval_p95_ms=percentile(retrieval, 95),
     )
 
 
@@ -248,13 +246,15 @@ def render(
         "## By setup",
         "",
         "Accuracy counts refusals as not correct; answered accuracy leaves refusals out.",
-        "Judge errors are left out of every rate. LLM latency covers uncached calls only.",
+        "Judge errors are left out of every rate. LLM latency is not reported here: in a",
+        "rate-limited batch run the limiter's waits fall inside the timed call. Serving",
+        "latency is measured on the API instead.",
         "",
         "| Setup | n | Accuracy | Answered acc. | Numeric acc. | Refusals "
         "| Refused, gold in context | Refused, gold missing | Gold in context "
         "| Answers with invalid citations | Reformatted citations "
-        "| Retrieval p50 (ms) | LLM p50 (ms) | LLM p95 (ms) | Judge errors |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Retrieval p50 (ms) | Retrieval p95 (ms) | Judge errors |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for s in summaries:
         lines.append(
@@ -262,7 +262,7 @@ def render(
             f"| {_pct(s.numeric_accuracy)} | {_pct(s.refusal_rate)} | {s.refused_with_gold} "
             f"| {s.refused_without_gold} | {_pct(s.gold_in_context)} "
             f"| {s.invalid_citation_answers} | {s.reformatted_citations} "
-            f"| {_ms(s.retrieval_p50_ms)} | {_ms(s.llm_p50_ms)} | {_ms(s.llm_p95_ms)} "
+            f"| {_ms(s.retrieval_p50_ms)} | {_ms(s.retrieval_p95_ms)} "
             f"| {s.judge_errors} |"
         )
     lines += [
