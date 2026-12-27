@@ -169,7 +169,7 @@ correct=31  incorrect=10  refused=9  judge_error=0
 
 **Reference:** No. For AMCOR there has been a slight decline in gross margins by 0.8%.
 
-**Answer:** yes
+**Answer:**
 
 > No. Amcor’s gross margin fell in fiscal 2023. Gross profit as a percentage of net sales was 18.5 % in FY 2023 versus 19.4 % in FY 2022, a decline of 0.9 percentage points (19.4 % – 18.5 % = 0.9 %)[1][3].
 >
@@ -177,7 +177,7 @@ correct=31  incorrect=10  refused=9  judge_error=0
 
 **Judge's reason:** The answer states a decline of 0.9 percentage points, whereas the reference specifies a decline of 0.8%.
 
-**Agree? (yes/no):**
+**Agree? (yes/no):** yes
 
 ## financebench_id_00705 | dense_rerank | single | judge: **correct**
 
@@ -611,7 +611,7 @@ correct=31  incorrect=10  refused=9  judge_error=0
 
 **Judge's reason:** The answer correctly identifies that the risk decreased, matching the reference answer's conclusion.
 
-**Agree? (yes/no):**
+**Agree? (yes/no):** yes
 
 ## financebench_id_02416 | dense_rerank | single | judge: **refused**
 
