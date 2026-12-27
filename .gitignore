@@ -230,3 +230,4 @@ data/
 .mypy_cache/
 .ruff_cache/
 logs/
+results/*.log
