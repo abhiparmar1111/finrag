@@ -9,7 +9,7 @@ puts them back, deterministically and without an LLM:
     Microsoft | 10-K FY2016 | Income Statements | in millions, except per share amounts
 
 The section comes from the top of the chunk's own page, in this order: a financial-statement
-title, a note heading, an all-caps heading (MD&A style), an "Item N" heading. A wrong section
+title, a note heading, an "Item N" heading. A wrong section
 is worse than none, so nothing carries over from earlier pages and Items 15-16 (exhibits) are
 ignored. Chunk boundaries, ids and text stay exactly as they are; only `Chunk.context` changes.
 """
@@ -50,7 +50,6 @@ _STATEMENT_RE = re.compile(
 _NOTE_RE = re.compile(r"note\s+\d+[a-z]?\b.*\w", re.IGNORECASE)
 _NOTES_PAGE_RE = re.compile(r"notes\s+to\s+(?:condensed\s+)?consolidated\s+financial", re.I)
 _ITEM_RE = re.compile(r"item\s+(\d+)[a-z]?\b", re.IGNORECASE)
-_CAPS_STOP = {"TABLE OF CONTENTS", "INDEX", "PART I", "PART II", "PART III", "PART IV"}
 _UNITS_RE = re.compile(
     r"\(\s*((?:in|dollars\s+in|amounts\s+in)\s+(?:millions|thousands|billions)[^)]{0,60})\)",
     re.IGNORECASE,
@@ -105,23 +104,6 @@ def note_heading(text: str) -> str | None:
     return None
 
 
-def caps_heading(text: str, company: str) -> str | None:
-    """An all-caps heading like 'RESULTS OF OPERATIONS'; not the company name or furniture."""
-    first_word = company.split()[0].lower() if company.split() else ""
-    for line in _top_lines(text):
-        words = line.split()
-        if (
-            line.isupper()
-            and 2 <= len(words) <= 8
-            and not any(ch.isdigit() for ch in line)
-            and line not in _CAPS_STOP
-            and not _ITEM_RE.match(line)
-            and first_word not in line.lower()
-        ):
-            return line
-    return None
-
-
 def item_heading(text: str) -> str | None:
     """The page's own 'Item N' heading (longest if several); not exhibits or contents pages."""
     items = [line for line in _top_lines(text) if _ITEM_RE.match(line)]
@@ -133,12 +115,15 @@ def item_heading(text: str) -> str | None:
     return None if match and match.group(1) in EXHIBIT_ITEMS else best
 
 
-def page_section(text: str, company: str) -> tuple[str, str] | None:
-    """(rule, heading) for one page, by precision: statement, note, all-caps, item."""
+def page_section(text: str) -> tuple[str, str] | None:
+    """(rule, heading) for one page, most precise rule first: statement, note, item.
+
+    An all-caps-heading rule was tried and dropped: on the real filings it mostly caught
+    exhibit and cover-page lines ("POWER OF ATTORNEY", "UNITED STATES", "ARTICLE VII").
+    """
     for rule, heading in (
         ("statement", statement_title(text)),
         ("note", note_heading(text)),
-        ("caps", caps_heading(text, company)),
         ("item", item_heading(text)),
     ):
         if heading:
@@ -173,8 +158,7 @@ def header_parts(
 ) -> list[tuple[tuple[str, str] | None, str | None]]:
     """((rule, section) or None, units) for each chunk, read from its own page."""
     by_page = {(p.doc_name, p.page): p.text for p in pages}
-    company = {c.doc_name: c.company for c in chunks}
-    sections = {key: page_section(text, company.get(key[0], "")) for key, text in by_page.items()}
+    sections = {key: page_section(text) for key, text in by_page.items()}
     page_units = {key: units(text) for key, text in by_page.items()}
     return [
         (sections.get((c.doc_name, c.page)), page_units.get((c.doc_name, c.page))) for c in chunks
@@ -200,7 +184,7 @@ def coverage(
         found = [part for c, part in zip(chunks, parts, strict=True) if c.kind == kind]
         if not found:
             continue
-        for rule in ("statement", "note", "caps", "item"):
+        for rule in ("statement", "note", "item"):
             hits = sum(section is not None and section[0] == rule for section, _ in found)
             stats[f"{kind} chunks, section from {rule}"] = hits / len(found)
         stats[f"{kind} chunks, no section"] = sum(s is None for s, _ in found) / len(found)

@@ -3,7 +3,6 @@
 import pytest
 
 from finrag.ingest.enrich import (
-    caps_heading,
     chunk_context,
     coverage,
     enrich,
@@ -123,12 +122,6 @@ def test_note_heading() -> None:
     assert note_heading(PLAIN) is None
 
 
-def test_caps_heading_skips_company_names_and_furniture() -> None:
-    assert caps_heading(NIKE_RESULTS, "Nike") == "RESULTS OF OPERATIONS"
-    assert caps_heading("ADOBE SYSTEMS INCORPORATED\nTABLE OF CONTENTS\nPART II\n", "Adobe") is None
-    assert caps_heading("FISCAL 2019\nASSETS\n", "Nike") is None
-
-
 def test_item_heading_ignores_exhibits_and_contents_pages() -> None:
     assert item_heading(MICROSOFT_INCOME) == "ITEM 8. FINANCIAL STATEMENTS AND SUPPLEMENTARY DATA"
     assert item_heading(MICROSOFT_RISK) == "Item 1, 1A"
@@ -137,12 +130,13 @@ def test_item_heading_ignores_exhibits_and_contents_pages() -> None:
 
 
 def test_page_section_prefers_the_most_precise_rule() -> None:
-    assert page_section(MICROSOFT_INCOME, "Microsoft") == ("statement", "INCOME STATEMENTS")
-    assert page_section(ADOBE_NOTE, "Adobe") == ("note", "NOTE 9. INCOME TAXES")
-    assert page_section(NIKE_RESULTS, "Nike") == ("caps", "RESULTS OF OPERATIONS")
-    assert page_section(MICROSOFT_RISK, "Microsoft") == ("item", "Item 1, 1A")
-    assert page_section(ULTA_EXHIBITS, "Ulta Beauty") is None
-    assert page_section(JPM_SENTENCE, "JPMorgan") is None
+    assert page_section(MICROSOFT_INCOME) == ("statement", "INCOME STATEMENTS")
+    assert page_section(ADOBE_NOTE) == ("note", "NOTE 9. INCOME TAXES")
+    assert page_section(MICROSOFT_RISK) == ("item", "Item 1, 1A")
+    assert page_section(NIKE_RESULTS) is None  # all-caps headings are not used (exhibit noise)
+    assert page_section("POWER OF ATTORNEY\nUNITED STATES\n") is None
+    assert page_section(ULTA_EXHIBITS) is None
+    assert page_section(JPM_SENTENCE) is None
 
 
 def test_units_with_and_without_brackets() -> None:
