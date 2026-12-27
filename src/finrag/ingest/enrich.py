@@ -8,15 +8,17 @@ puts them back, deterministically and without an LLM:
 
     Microsoft | 10-K FY2016 | Income Statements | in millions, except per share amounts
 
-Chunk boundaries, ids and text stay exactly as they are; only `Chunk.context` is filled.
+The section comes from the top of the chunk's own page, in this order: a financial-statement
+title, a note heading, an all-caps heading (MD&A style), an "Item N" heading. A wrong section
+is worse than none, so nothing carries over from earlier pages and Items 15-16 (exhibits) are
+ignored. Chunk boundaries, ids and text stay exactly as they are; only `Chunk.context` changes.
 """
 
 import argparse
 import logging
 import re
 import statistics as st
-from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 
 from finrag.ingest.chunking import count_tokens, load_tokenizer
 from finrag.jsonl import read_jsonl, write_jsonl
@@ -26,27 +28,35 @@ from finrag.settings import get_settings
 logger = logging.getLogger(__name__)
 
 MODEL_MAX_TOKENS = 512  # bge-small and the MiniLM reranker both read at most 512 tokens
-TOP_LINES = 25  # titles sit at the top of a page; deeper lines are body text
-MAX_TITLE_CHARS = 90  # longer lines are sentences that mention a statement, not titles
+TOP_LINES = 8  # page furniture, company name and title all sit in the first few lines
+MAX_TITLE_CHARS = 90  # longer lines are sentences, not headings
 TOC_MIN_ITEMS = 4  # a page with this many "Item N" lines is a table of contents
+EXHIBIT_ITEMS = {"15", "16"}  # financial-statement pages often sit under these: not informative
 
 _DOC_RE = re.compile(
     r"_(?P<year>\d{4})(?P<quarter>Q[1-4])?_(?P<form>10K|10Q|8K|EARNINGS)"
     r"(?:_dated[-_](?P<date>\d{4}-\d{2}-\d{2}))?$"
 )
 _STATEMENT_RE = re.compile(
-    r"^(?:condensed\s+)?(?:consolidated\s+)?(?:"
+    r"(?:condensed\s+)?(?:consolidated\s+)?(?:"
     r"statements?\s+of\s+(?:consolidated\s+)?(?:"
     r"income|operations|earnings|comprehensive\s+(?:income|loss)|cash\s+flows?"
-    r"|financial\s+(?:position|condition)|(?:changes\s+in\s+)?(?:stock|share)holders['\u2019]?\s+equity"
-    r"|equity)"
+    r"|financial\s+(?:position|condition)"
+    r"|(?:changes\s+in\s+)?(?:(?:stock|share)holders['\u2019]?\s+)?equity)"
     r"|balance\s+sheets?|income\s+statements?|cash\s+flows?\s+statements?"
-    r")\b",
+    r")(?:\s*\((?:unaudited|continued)\))?",
     re.IGNORECASE,
 )
-_ITEM_RE = re.compile(r"^item\s+\d+[a-z]?\b", re.IGNORECASE)
+_NOTE_RE = re.compile(r"note\s+\d+[a-z]?\b.*\w", re.IGNORECASE)
+_NOTES_PAGE_RE = re.compile(r"notes\s+to\s+(?:condensed\s+)?consolidated\s+financial", re.I)
+_ITEM_RE = re.compile(r"item\s+(\d+)[a-z]?\b", re.IGNORECASE)
+_CAPS_STOP = {"TABLE OF CONTENTS", "INDEX", "PART I", "PART II", "PART III", "PART IV"}
 _UNITS_RE = re.compile(
     r"\(\s*((?:in|dollars\s+in|amounts\s+in)\s+(?:millions|thousands|billions)[^)]{0,60})\)",
+    re.IGNORECASE,
+)
+_UNITS_LINE_RE = re.compile(
+    r"(?:dollars\s+|amounts\s+)?in\s+(?:millions|thousands|billions)(?:\s*,.{0,60})?",
     re.IGNORECASE,
 )
 _SPACES_RE = re.compile(r"\s+")
@@ -70,52 +80,82 @@ def filing_label(doc_name: str) -> str:
     return f"earnings release {quarter + ' ' if quarter else ''}FY{year}"
 
 
-def _clean(line: str) -> str:
-    line = _SPACES_RE.sub(" ", line).strip(" .:")
-    return line.title() if line.isupper() else line
-
-
 def _top_lines(text: str) -> list[str]:
     lines = [_SPACES_RE.sub(" ", line).strip() for line in text.splitlines()]
-    return [line for line in lines if line][:TOP_LINES]
+    return [line for line in lines if line and len(line) <= MAX_TITLE_CHARS][:TOP_LINES]
 
 
 def statement_title(text: str) -> str | None:
-    """A financial-statement title near the top of the page, e.g. 'Income Statements'."""
+    """A statement title filling a whole top line, e.g. 'Consolidated Balance Sheets'."""
     for line in _top_lines(text):
-        if len(line) <= MAX_TITLE_CHARS and _STATEMENT_RE.match(line):
-            return _clean(line)
+        if _STATEMENT_RE.fullmatch(line):
+            return line
+    return None
+
+
+def note_heading(text: str) -> str | None:
+    """'NOTE 9. INCOME TAXES'; else 'Notes to Consolidated Financial Statements' if present."""
+    lines = _top_lines(text)
+    for line in lines:
+        if _NOTE_RE.fullmatch(line):
+            return line
+    for line in lines:
+        if _NOTES_PAGE_RE.match(line):
+            return line
+    return None
+
+
+def caps_heading(text: str, company: str) -> str | None:
+    """An all-caps heading like 'RESULTS OF OPERATIONS'; not the company name or furniture."""
+    first_word = company.split()[0].lower() if company.split() else ""
+    for line in _top_lines(text):
+        words = line.split()
+        if (
+            line.isupper()
+            and 2 <= len(words) <= 8
+            and not any(ch.isdigit() for ch in line)
+            and line not in _CAPS_STOP
+            and not _ITEM_RE.match(line)
+            and first_word not in line.lower()
+        ):
+            return line
     return None
 
 
 def item_heading(text: str) -> str | None:
-    """The page's 'Item N' heading (the longest if several); None on a contents page."""
-    items = [
-        line for line in _top_lines(text) if len(line) <= MAX_TITLE_CHARS and _ITEM_RE.match(line)
-    ]
-    if not items or len(items) >= TOC_MIN_ITEMS:
+    """The page's own 'Item N' heading (longest if several); not exhibits or contents pages."""
+    items = [line for line in _top_lines(text) if _ITEM_RE.match(line)]
+    all_items = [line for line in text.splitlines() if _ITEM_RE.match(line.strip())]
+    if not items or len(all_items) >= TOC_MIN_ITEMS:
         return None
-    return _clean(max(items, key=len))
+    best = max(items, key=len)
+    match = _ITEM_RE.match(best)
+    return None if match and match.group(1) in EXHIBIT_ITEMS else best
+
+
+def page_section(text: str, company: str) -> tuple[str, str] | None:
+    """(rule, heading) for one page, by precision: statement, note, all-caps, item."""
+    for rule, heading in (
+        ("statement", statement_title(text)),
+        ("note", note_heading(text)),
+        ("caps", caps_heading(text, company)),
+        ("item", item_heading(text)),
+    ):
+        if heading:
+            return rule, heading
+    return None
 
 
 def units(text: str) -> str | None:
-    """'in millions, except per share amounts' from '(In millions, except per share amounts)'."""
+    """'in millions, except per share amounts' from '(In millions, …)' anywhere on the page,
+    or from a top line that is only a units statement ('In Millions')."""
     match = _UNITS_RE.search(text)
-    return _SPACES_RE.sub(" ", match.group(1)).strip().lower() if match else None
-
-
-def page_sections(pages: Iterable[PageText]) -> dict[int, str | None]:
-    """Section per page of ONE document, in page order.
-
-    A statement title on the page wins. Otherwise the last 'Item N' heading carries forward
-    until the next one, because most pages of a section repeat no heading.
-    """
-    sections: dict[int, str | None] = {}
-    current_item: str | None = None
-    for page in sorted(pages, key=lambda p: p.page):
-        current_item = item_heading(page.text) or current_item
-        sections[page.page] = statement_title(page.text) or current_item
-    return sections
+    if match:
+        return _SPACES_RE.sub(" ", match.group(1)).strip().lower()
+    for line in _top_lines(text):
+        if _UNITS_LINE_RE.fullmatch(line):
+            return line.lower()
+    return None
 
 
 def chunk_context(chunk: Chunk, section: str | None, page_units: str | None) -> str:
@@ -128,40 +168,43 @@ def chunk_context(chunk: Chunk, section: str | None, page_units: str | None) -> 
     return " | ".join(parts)
 
 
-def header_parts(chunks: list[Chunk], pages: list[PageText]) -> list[tuple[str | None, str | None]]:
-    """(section, units) for each chunk, read from its page and its document's earlier pages."""
-    by_doc: dict[str, list[PageText]] = defaultdict(list)
-    for page in pages:
-        by_doc[page.doc_name].append(page)
-    sections = {doc: page_sections(doc_pages) for doc, doc_pages in by_doc.items()}
-    page_units = {(p.doc_name, p.page): units(p.text) for p in pages}
+def header_parts(
+    chunks: list[Chunk], pages: list[PageText]
+) -> list[tuple[tuple[str, str] | None, str | None]]:
+    """((rule, section) or None, units) for each chunk, read from its own page."""
+    by_page = {(p.doc_name, p.page): p.text for p in pages}
+    company = {c.doc_name: c.company for c in chunks}
+    sections = {key: page_section(text, company.get(key[0], "")) for key, text in by_page.items()}
+    page_units = {key: units(text) for key, text in by_page.items()}
     return [
-        (
-            sections.get(c.doc_name, {}).get(c.page),
-            page_units.get((c.doc_name, c.page)),
-        )
-        for c in chunks
+        (sections.get((c.doc_name, c.page)), page_units.get((c.doc_name, c.page))) for c in chunks
     ]
 
 
 def enrich(chunks: list[Chunk], pages: list[PageText]) -> list[Chunk]:
     """Every chunk with `context` filled; order, ids and text unchanged."""
     return [
-        chunk.model_copy(update={"context": chunk_context(chunk, section, page_units)})
+        chunk.model_copy(
+            update={"context": chunk_context(chunk, section[1] if section else None, page_units)}
+        )
         for chunk, (section, page_units) in zip(chunks, header_parts(chunks, pages), strict=True)
     ]
 
 
-def coverage(chunks: list[Chunk], parts: list[tuple[str | None, str | None]]) -> dict[str, float]:
-    """Share of chunks, by kind, whose page gave a section and units."""
+def coverage(
+    chunks: list[Chunk], parts: list[tuple[tuple[str, str] | None, str | None]]
+) -> dict[str, float]:
+    """Share of chunks, by kind, whose section came from each rule, and with units."""
     stats: dict[str, float] = {}
     for kind in ("text", "table"):
         found = [part for c, part in zip(chunks, parts, strict=True) if c.kind == kind]
-        if found:
-            stats[f"{kind} chunks with a section"] = sum(s is not None for s, _ in found) / len(
-                found
-            )
-            stats[f"{kind} chunks with units"] = sum(u is not None for _, u in found) / len(found)
+        if not found:
+            continue
+        for rule in ("statement", "note", "caps", "item"):
+            hits = sum(section is not None and section[0] == rule for section, _ in found)
+            stats[f"{kind} chunks, section from {rule}"] = hits / len(found)
+        stats[f"{kind} chunks, no section"] = sum(s is None for s, _ in found) / len(found)
+        stats[f"{kind} chunks with units"] = sum(u is not None for _, u in found) / len(found)
     return stats
 
 
