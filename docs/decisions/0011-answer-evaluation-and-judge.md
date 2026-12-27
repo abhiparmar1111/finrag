@@ -50,8 +50,8 @@ Constraints: free tiers only. The answer model (`openai/gpt-oss-120b` on Groq) a
 
 - 50 answers (dense_rerank, k = 8): 9 refusals (18%), 6 of them with the gold page missing.
 - Judge: correct 31, incorrect 10, refused 9, judge_error 0.
-- Hand review: 39 of 40 reviewed verdicts agreed (97.5%, kappa 0.93); 02049 is not yet
-  labelled. The disagreement, 00790, is a judge misreading of the reference.
+- Hand review: 40 of 41 reviewed verdicts agreed (97.6%, kappa 0.93). The disagreement,
+  00790, is a judge misreading of the reference.
 - These figures are optimistic: the rubric was revised on these answers, and the labels were
   given next to the judge's verdict. The blind report labels are the real measure.
 
