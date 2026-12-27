@@ -32,7 +32,7 @@ TOC_MIN_ITEMS = 4  # a page with this many "Item N" lines is a table of contents
 
 _DOC_RE = re.compile(
     r"_(?P<year>\d{4})(?P<quarter>Q[1-4])?_(?P<form>10K|10Q|8K|EARNINGS)"
-    r"(?:_dated-(?P<date>\d{4}-\d{2}-\d{2}))?$"
+    r"(?:_dated[-_](?P<date>\d{4}-\d{2}-\d{2}))?$"
 )
 _STATEMENT_RE = re.compile(
     r"^(?:condensed\s+)?(?:consolidated\s+)?(?:"

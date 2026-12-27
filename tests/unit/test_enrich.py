@@ -63,6 +63,7 @@ def chunk(n: int, text: str = "| Total revenue | 85,320 |", kind: str = "table")
         ("JOHNSON_JOHNSON_2023_8K_dated-2023-08-30", "8-K 2023-08-30"),
         ("AMCOR_2023Q4_EARNINGS", "earnings release Q4 FY2023"),
         ("ODD_NAME", "ODD NAME"),
+        ("FOOTLOCKER_2022_8K_dated_2022-08-19", "8-K 2022-08-19"),
     ],
 )
 def test_filing_label(doc_name: str, label: str) -> None:
