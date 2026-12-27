@@ -231,3 +231,4 @@ data/
 .ruff_cache/
 logs/
 results/*.log
+results/*.log
