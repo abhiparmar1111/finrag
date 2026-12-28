@@ -53,6 +53,7 @@ class FakeModel:
         self.pieces = pieces
         self.error = error
         self.last_hit = False
+        self.last_wait_s = 0.0
         self.messages: list[ChatCompletionMessageParam] = []
 
     @property
@@ -192,7 +193,26 @@ def test_answer_normalises_and_checks_citations(client: TestClient) -> None:
     assert body["invalid_citations"] == [9]
     assert body["refused"] is False
     assert body["model"] == "fake-model"
-    assert set(body["timings_ms"]) == {"retrieval", "llm", "total"}
+    assert set(body["timings_ms"]) == {"retrieval", "rate_limit_wait", "llm", "total"}
+
+
+def test_rate_limit_wait_is_reported_apart_from_generation(
+    client: TestClient, state: State
+) -> None:
+    state.model.last_wait_s = 2.5
+    timings = client.post("/v1/answer", json={"question": "Revenue?", "doc_name": DOC}).json()[
+        "timings_ms"
+    ]
+    assert timings["rate_limit_wait"] == 2500.0
+    assert timings["llm"] == 0.0  # the fake answers instantly; the wait is not counted as llm
+
+
+def test_source_text_collapses_pdf_spacing() -> None:
+    from finrag.api.answering import readable
+
+    assert readable("Total\n  \n revenue   85,320", "text") == "Total revenue 85,320"
+    table = "| a | b |\n|---|---|"
+    assert readable(table, "table") == table
 
 
 def test_refusal_is_flagged(client: TestClient, state: State) -> None:
@@ -242,7 +262,14 @@ def test_stream_sends_sources_tokens_then_done(client: TestClient) -> None:
     done = sent[-1][1]
     assert done["answer"] == "Total cost of revenue was $32,780 million [1] [9]."
     assert done["citations"] == [{"number": 1, "doc_name": DOC, "page": 52}]
-    assert set(done["timings_ms"]) == {"retrieval", "llm", "first_token", "total"}
+    assert set(done["timings_ms"]) == {
+        "retrieval",
+        "rate_limit_wait",
+        "llm",
+        "first_token",
+        "first_token_excl_wait",
+        "total",
+    }
 
 
 def test_stream_failure_ends_with_an_error_event(client: TestClient, state: State) -> None:

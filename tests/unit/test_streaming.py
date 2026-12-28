@@ -152,3 +152,19 @@ def test_throttled_stream_waits_first_and_records_tokens_even_on_failure() -> No
         list(broken.stream(MESSAGES))
     assert clock.slept  # rpm=1: the second call had to wait for the window
     assert limiter.events[-1][1] == 500  # no token count reported: the estimate is recorded
+
+
+def test_wait_time_is_returned_and_passed_through(tmp_path: Path) -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(rpm=1, tpm=10_000, clock=clock, sleep=clock.sleep)
+    assert limiter.wait(100) == 0.0
+    limiter.record(100)
+    assert limiter.wait(100) == pytest.approx(60.01)  # the first call has to leave the window
+    limiter.record(100)  # this call now fills the window, so the next one waits too
+
+    throttled = ThrottledModel(FakeStreamer(["x"]), limiter)
+    model = CachedModel(throttled, DiskCache(tmp_path))
+    list(model.stream(MESSAGES))
+    assert model.last_wait_s == throttled.last_wait_s > 0
+    list(model.stream(MESSAGES))  # cache hit: no wait
+    assert model.last_wait_s == 0.0

@@ -16,7 +16,13 @@ import openai
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from finrag.api.answering import provider_error, stream_answer, to_response, to_sources
+from finrag.api.answering import (
+    provider_error,
+    split_timings,
+    stream_answer,
+    to_response,
+    to_sources,
+)
 from finrag.api.schemas import (
     AnswerRequest,
     AnswerResponse,
@@ -150,12 +156,12 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
             raw = svc.model.complete(messages)
         except openai.OpenAIError as exc:
             raise http_error(provider_error(exc)) from exc
-        now = time.perf_counter()
-        timings = {
-            "retrieval": result.timings_ms["total"],
-            "llm": (now - llm_start) * 1000,
-            "total": (now - started) * 1000,
-        }
+        timings = split_timings(
+            result.timings_ms["total"],
+            (time.perf_counter() - llm_start) * 1000,
+            float(getattr(svc.model, "last_wait_s", 0.0)),
+            started,
+        )
         checked = finish(body.question, raw, context, timings)
         cached = bool(getattr(svc.model, "last_hit", False))
         return to_response(checked, body.doc_name, svc.model.name, cached)

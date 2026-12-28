@@ -21,6 +21,24 @@ logger = logging.getLogger(__name__)
 SOURCE_TEXT_CHARS = 600
 
 
+def readable(text: str, kind: str) -> str:
+    """Page text with PDF layout spaces collapsed; table Markdown keeps its line breaks."""
+    return text if kind == "table" else " ".join(text.split())
+
+
+def split_timings(
+    retrieval_ms: float, llm_elapsed_ms: float, wait_s: float, started: float
+) -> dict[str, float]:
+    """Retrieval, rate-limit wait and generation as separate parts, plus the total."""
+    wait_ms = wait_s * 1000
+    return {
+        "retrieval": retrieval_ms,
+        "rate_limit_wait": wait_ms,
+        "llm": max(llm_elapsed_ms - wait_ms, 0.0),
+        "total": (time.perf_counter() - started) * 1000,
+    }
+
+
 def to_sources(hits: list[SearchHit]) -> list[Source]:
     """Hits as numbered sources with 1-based pages; numbers match the prompt's [n] blocks."""
     return [
@@ -30,7 +48,7 @@ def to_sources(hits: list[SearchHit]) -> list[Source]:
             page=display_page(hit.chunk.page),
             kind=hit.chunk.kind,
             score=round(hit.score, 4),
-            text=hit.chunk.text[:SOURCE_TEXT_CHARS],
+            text=readable(hit.chunk.text, hit.chunk.kind)[:SOURCE_TEXT_CHARS],
         )
         for i, hit in enumerate(hits, start=1)
     ]
@@ -105,21 +123,21 @@ def stream_answer(
         yield sse("error", error.model_dump())
         return
     llm_ms = (time.perf_counter() - llm_start) * 1000
-    timings = {
-        "retrieval": retrieval_ms,
-        "llm": llm_ms,
-        "first_token": first_token_ms or llm_ms,
-        "total": (time.perf_counter() - started) * 1000,
-    }
+    wait_s = float(getattr(model, "last_wait_s", 0.0))
+    timings = split_timings(retrieval_ms, llm_ms, wait_s, started)
+    # what the user experienced, and the same without our own rate-limit queue
+    timings["first_token"] = first_token_ms or timings["total"]
+    timings["first_token_excl_wait"] = timings["first_token"] - wait_s * 1000
     answer = finish(question, "".join(parts), context, timings)
     cached = bool(getattr(model, "last_hit", False))
     response = to_response(answer, doc_name, model.name, cached)
     logger.info(
-        "answer doc=%s chars=%d cached=%s refused=%s first_token=%.0fms total=%.0fms",
+        "answer doc=%s chars=%d cached=%s refused=%s wait=%.0fms first_token=%.0fms total=%.0fms",
         doc_name,
         len(question),
         cached,
         answer.refused,
+        timings["rate_limit_wait"],
         timings["first_token"],
         timings["total"],
     )

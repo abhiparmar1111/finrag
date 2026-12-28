@@ -67,6 +67,11 @@ class CachedModel:
     def params(self) -> dict[str, object]:
         return self.inner.params
 
+    @property
+    def last_wait_s(self) -> float:
+        """Seconds the last call waited for a rate limiter inside; zero on a cache hit."""
+        return 0.0 if self.last_hit else float(getattr(self.inner, "last_wait_s", 0.0))
+
     def complete(self, messages: list[ChatCompletionMessageParam]) -> str:
         key = cache_key(self.name, messages, self.params)
         cached = self.cache.get(key)
