@@ -10,8 +10,9 @@ from collections.abc import Iterator
 
 import openai
 
-from finrag.api.schemas import AnswerResponse, Citation, Source, StreamError
-from finrag.generation.answer import Answer, finish
+from finrag.api.schemas import AnswerResponse, Citation, SearchResponse, Source, StreamError
+from finrag.api.services import Services
+from finrag.generation.answer import Answer, finish, prepare
 from finrag.generation.llm import StreamingChatModel
 from finrag.generation.prompt import PROMPT_VERSION, display_page
 from finrag.schemas import SearchHit
@@ -70,6 +71,47 @@ def to_response(answer: Answer, doc_name: str, model: str, cached: bool) -> Answ
         prompt_version=PROMPT_VERSION,
         cached=cached,
         timings_ms={name: round(ms, 1) for name, ms in answer.timings_ms.items()},
+    )
+
+
+class UnknownFilingError(LookupError):
+    """The doc_name is not one of the filings in the index."""
+
+
+def check_filing(svc: Services, doc_name: str | None) -> None:
+    """Fail before any retrieval or model call is spent on a filing we do not have."""
+    if doc_name is not None and doc_name not in svc.documents:
+        raise UnknownFilingError(f"unknown doc_name {doc_name!r}; list the filings first")
+
+
+def search(svc: Services, question: str, doc_name: str | None, limit: int) -> SearchResponse:
+    """Retrieval only: the ranked chunks an answer would be built from."""
+    check_filing(svc, doc_name)
+    result = svc.retriever.search(question, svc.config, doc_name=doc_name)
+    return SearchResponse(
+        hits=to_sources(result.hits[:limit]),
+        timings_ms={name: round(ms, 1) for name, ms in result.timings_ms.items()},
+    )
+
+
+def answer(svc: Services, question: str, doc_name: str, k: int | None) -> AnswerResponse:
+    """Retrieve, ask the model once, check the citations. Provider errors propagate
+    (openai.OpenAIError); each caller maps them to its own protocol."""
+    check_filing(svc, doc_name)
+    started = time.perf_counter()
+    result = svc.retriever.search(question, svc.config, doc_name=doc_name)
+    context, messages = prepare(question, result.hits, k or svc.k)
+    llm_start = time.perf_counter()
+    raw = svc.model.complete(messages)
+    timings = split_timings(
+        result.timings_ms["total"],
+        (time.perf_counter() - llm_start) * 1000,
+        float(getattr(svc.model, "last_wait_s", 0.0)),
+        started,
+    )
+    checked = finish(question, raw, context, timings)
+    return to_response(
+        checked, doc_name, svc.model.name, bool(getattr(svc.model, "last_hit", False))
     )
 
 

@@ -18,13 +18,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from finrag.api.answering import (
-    provider_error,
-    split_timings,
-    stream_answer,
-    to_response,
-    to_sources,
-)
+from finrag.api import answering
+from finrag.api.answering import provider_error, stream_answer
 from finrag.api.schemas import (
     AnswerRequest,
     AnswerResponse,
@@ -37,7 +32,7 @@ from finrag.api.schemas import (
     StreamError,
 )
 from finrag.api.services import Services, load_services
-from finrag.generation.answer import finish, prepare
+from finrag.generation.answer import prepare
 from finrag.ingest.enrich import filing_label
 from finrag.settings import get_settings
 
@@ -71,8 +66,10 @@ def services(request: Request) -> Services:
 
 def known_doc(svc: Services, doc_name: str | None) -> None:
     """404 for a filing we do not have, before any retrieval or model call is spent on it."""
-    if doc_name is not None and doc_name not in svc.documents:
-        raise HTTPException(404, f"unknown doc_name {doc_name!r}; see /v1/documents")
+    try:
+        answering.check_filing(svc, doc_name)
+    except answering.UnknownFilingError:
+        raise HTTPException(404, f"unknown doc_name {doc_name!r}; see /v1/documents") from None
 
 
 def http_error(error: StreamError) -> HTTPException:
@@ -161,33 +158,17 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
         """Retrieval only: the ranked chunks the answer would be built from."""
         svc = services(request)
         known_doc(svc, body.doc_name)
-        result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
-        return SearchResponse(
-            hits=to_sources(result.hits[: body.limit]), timings_ms=rounded(result.timings_ms)
-        )
+        return answering.search(svc, body.question, body.doc_name, body.limit)
 
     @app.post("/v1/answer", response_model=AnswerResponse, responses=ERRORS, tags=["answers"])
     def answer(body: AnswerRequest, request: Request) -> AnswerResponse:
         """A complete answer with checked, page-level citations."""
         svc = services(request)
         known_doc(svc, body.doc_name)
-        started = time.perf_counter()
-        result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
-        context, messages = prepare(body.question, result.hits, body.k or svc.k)
-        llm_start = time.perf_counter()
         try:
-            raw = svc.model.complete(messages)
+            return answering.answer(svc, body.question, body.doc_name, body.k)
         except openai.OpenAIError as exc:
             raise http_error(provider_error(exc)) from exc
-        timings = split_timings(
-            result.timings_ms["total"],
-            (time.perf_counter() - llm_start) * 1000,
-            float(getattr(svc.model, "last_wait_s", 0.0)),
-            started,
-        )
-        checked = finish(body.question, raw, context, timings)
-        cached = bool(getattr(svc.model, "last_hit", False))
-        return to_response(checked, body.doc_name, svc.model.name, cached)
 
     @app.post(
         "/v1/answer/stream",
