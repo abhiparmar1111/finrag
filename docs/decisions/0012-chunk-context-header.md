@@ -50,12 +50,34 @@ all and numeric questions) is zero or positive, and 10 have a CI above zero, mos
 hybrid Recall@5 and the all-filings scope, where company and period words matter most.
 Files: `results/retrieval_tune_v2_vs_tune_v1ctrl_comparisons*.md`.
 
+## Ablation on the report split (100 questions; run after the decision was committed)
+
+Reported for information; it cannot change the decision above. v1 control commit `d64646f`,
+v2 commit `07b7a45`; the v1 control reproduces the Step 5 report numbers exactly
+(all-filings `dense_rerank` R@5 0.355, MRR@10 0.249).
+
+| Questions | Scope | Setup | Recall@5 diff [95% CI] | MRR@10 diff [95% CI] |
+|---|---|---|---:|---:|
+| all | single | dense_rerank | +0.025 [-0.030, +0.080] | +0.028 [-0.005, +0.064] |
+| all | single | hybrid_rerank | +0.035 [+0.005, +0.075] | +0.024 [-0.003, +0.053] |
+| all | all filings | dense_rerank | +0.095 [+0.035, +0.160] | +0.047 [+0.007, +0.087] |
+| all | all filings | hybrid_rerank | +0.095 [+0.030, +0.165] | +0.049 [+0.003, +0.094] |
+| numeric | single | dense_rerank | +0.058 [+0.000, +0.123] | +0.049 [+0.012, +0.090] |
+| numeric | all filings | dense_rerank | +0.123 [+0.046, +0.208] | +0.078 [+0.034, +0.125] |
+
+The header helps most when the search is not already limited to one filing (Recall@5
+0.355 -> 0.450 for `dense_rerank`, 12 questions gained, 1 lost) and on numeric questions.
+In the deciding cell (single filing, all questions) the gain stays within noise, as on tuning.
+
 ## Consequences
 
 - The header is consistently non-negative but too small to separate from noise on 50
   questions: about 3 more questions with the gold page in the top 5. A gain of this size needs
   more questions to confirm, so the rule's power, not just its threshold, should be set first
   next time.
+- The evaluated system keeps v1, so the reported answer accuracy and the deployed service
+  describe the same system. v2 is the documented next change: adopting it needs its own
+  answer-level evaluation, because every question in both splits has now been seen.
 - Retrieval is still the bottleneck for answers; the next lever is in ranking (the reranker
   ranks gold tables 21-50), not in the chunk text alone.
 - The tooling stays: `enrich.py`, `Chunk.context` (empty for v1, so v1 behaviour is unchanged)
