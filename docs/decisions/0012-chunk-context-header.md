@@ -1,6 +1,6 @@
 # 0012. Retrieval header per chunk: filing, section, units
 
-- **Status:** proposed; decision rule fixed before any v2 result
+- **Status:** not adopted (tuning result inconclusive under the pre-registered rule)
 - **Date:** 2026-12-27
 - **Step:** 8b
 
@@ -21,7 +21,7 @@ the words questions use ("FY2019", "income statement", "in millions") sit above 
   `finrag_chunks_v2`. The header affects retrieval only (embedding, BM25, reranker), not the
   prompt, so answer differences can be attributed to retrieval.
 
-## Decision rule (tuning split, 50 questions)
+## Decision rule (tuning split, 50 questions; committed before any v2 result)
 
 v1 and v2 are run back to back with the same code, under the same machine load.
 
@@ -31,3 +31,34 @@ v1 and v2 are run back to back with the same code, under the same machine load.
 - Other setups, the all-filings scope and numeric questions are reported, not used to decide.
 - If adopted: one report-split retrieval run, then about 100 report answers for `dense_rerank`
   on v2, judged with rubric v2 and compared, paired, with the v1 answers.
+
+## Result
+
+Deciding cell, `dense_rerank`, single-filing scope (paired bootstrap, 10,000 resamples):
+
+| Metric | v1 control | v2 | Difference | 95% CI | Wins / losses |
+|---|---:|---:|---:|---:|---:|
+| Recall@5 | 0.560 | 0.620 | +0.060 | [-0.020, +0.150] | 6 / 2 |
+| MRR@10 | 0.456 | 0.478 | +0.022 | [-0.036, +0.080] | 12 / 8 |
+| Retrieval p50 (ms) | 2,807 | 2,697 | -4% | | |
+
+Neither confidence interval is above zero, so **v2 is not adopted**: answers keep using the v1
+collection, and no v2 answers are generated.
+
+Reported, not deciding: every one of the 40 paired differences (5 setups, 2 scopes, 2 metrics,
+all and numeric questions) is zero or positive, and 10 have a CI above zero, mostly BM25 and
+hybrid Recall@5 and the all-filings scope, where company and period words matter most.
+Files: `results/retrieval_tune_v2_vs_tune_v1ctrl_comparisons*.md`.
+
+## Consequences
+
+- The header is consistently non-negative but too small to separate from noise on 50
+  questions: about 3 more questions with the gold page in the top 5. A gain of this size needs
+  more questions to confirm, so the rule's power, not just its threshold, should be set first
+  next time.
+- Retrieval is still the bottleneck for answers; the next lever is in ranking (the reranker
+  ranks gold tables 21-50), not in the chunk text alone.
+- The tooling stays: `enrich.py`, `Chunk.context` (empty for v1, so v1 behaviour is unchanged)
+  and `compare.py --against` for comparing one setup across two runs.
+- The v2 run's commit reads `873f276-dirty` because the v1 control's result files were still
+  untracked when it started; `src/` was identical for both runs.
