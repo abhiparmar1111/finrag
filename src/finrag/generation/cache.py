@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,7 +44,11 @@ class DiskCache:
         """Store a reply atomically: write a temporary file, then rename it into place."""
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        record = {"model": model, "reply": reply, "created_at": datetime.now(UTC).isoformat()}
+        record = {
+            "model": model,
+            "reply": reply,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
         part = path.with_suffix(".json.part")
         part.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
         part.replace(path)
@@ -71,3 +76,21 @@ class CachedModel:
         reply = self.inner.complete(messages)  # an exception here means nothing is stored
         self.cache.put(key, self.name, reply)
         return reply
+
+    def stream(self, messages: list[ChatCompletionMessageParam]) -> Iterator[str]:
+        """A cached reply comes back as one piece; a new one streams and is stored only once
+        it is complete, so a failure or a client that stops reading never caches a fragment."""
+        key = cache_key(self.name, messages, self.params)
+        cached = self.cache.get(key)
+        self.last_hit = cached is not None
+        if cached is not None:
+            yield cached
+            return
+        inner_stream = getattr(self.inner, "stream", None)
+        if inner_stream is None:
+            raise TypeError(f"{type(self.inner).__name__} cannot stream")
+        parts: list[str] = []
+        for part in inner_stream(messages):
+            parts.append(part)
+            yield part
+        self.cache.put(key, self.name, "".join(parts))

@@ -2,7 +2,7 @@
 
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from openai.types.chat import ChatCompletionMessageParam
 
@@ -77,3 +77,16 @@ class ThrottledModel:
             self.limiter.record(used)
             self.estimate = max(self.estimate, used)
         return reply
+
+    def stream(self, messages: list[ChatCompletionMessageParam]) -> Iterator[str]:
+        """Wait before the call starts; record its tokens when it ends, however it ends."""
+        inner_stream = getattr(self.inner, "stream", None)
+        if inner_stream is None:
+            raise TypeError(f"{type(self.inner).__name__} cannot stream")
+        self.limiter.wait(self.estimate)
+        try:
+            yield from inner_stream(messages)
+        finally:
+            used = getattr(self.inner, "last_tokens", None) or self.estimate
+            self.limiter.record(used)
+            self.estimate = max(self.estimate, used)
