@@ -1,0 +1,126 @@
+"""From internal results to API bodies, provider errors to HTTP errors, and the SSE stream.
+
+Kept apart from the routes so each piece can be tested without a server.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Iterator
+
+import openai
+
+from finrag.api.schemas import AnswerResponse, Citation, Source, StreamError
+from finrag.generation.answer import Answer, finish
+from finrag.generation.llm import StreamingChatModel
+from finrag.generation.prompt import PROMPT_VERSION, display_page
+from finrag.schemas import SearchHit
+
+logger = logging.getLogger(__name__)
+
+SOURCE_TEXT_CHARS = 600
+
+
+def to_sources(hits: list[SearchHit]) -> list[Source]:
+    """Hits as numbered sources with 1-based pages; numbers match the prompt's [n] blocks."""
+    return [
+        Source(
+            number=i,
+            doc_name=hit.chunk.doc_name,
+            page=display_page(hit.chunk.page),
+            kind=hit.chunk.kind,
+            score=round(hit.score, 4),
+            text=hit.chunk.text[:SOURCE_TEXT_CHARS],
+        )
+        for i, hit in enumerate(hits, start=1)
+    ]
+
+
+def to_response(answer: Answer, doc_name: str, model: str, cached: bool) -> AnswerResponse:
+    return AnswerResponse(
+        question=answer.question,
+        doc_name=doc_name,
+        answer=answer.text,
+        citations=[
+            Citation(number=c.number, doc_name=c.doc_name, page=display_page(c.page))
+            for c in answer.citations
+        ],
+        invalid_citations=answer.invalid_citations,
+        refused=answer.refused,
+        sources=to_sources(answer.context),
+        model=model,
+        prompt_version=PROMPT_VERSION,
+        cached=cached,
+        timings_ms={name: round(ms, 1) for name, ms in answer.timings_ms.items()},
+    )
+
+
+def provider_error(exc: Exception) -> StreamError:
+    """What went wrong with the LLM provider, in terms a client can act on."""
+    if isinstance(exc, openai.RateLimitError):
+        retry = exc.response.headers.get("retry-after")
+        return StreamError(
+            code="rate_limited",
+            message="The language model's rate limit was reached; try again later.",
+            retry_after_s=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+        )
+    if isinstance(exc, openai.APIConnectionError | openai.InternalServerError):
+        return StreamError(
+            code="provider_unavailable", message="The language model provider is unavailable."
+        )
+    return StreamError(code="internal", message="Unexpected error while generating the answer.")
+
+
+def sse(event: str, payload: object) -> str:
+    """One Server-Sent Event: an event name and a single line of JSON."""
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def stream_answer(
+    question: str,
+    doc_name: str,
+    context: list[SearchHit],
+    messages: list[openai.types.chat.ChatCompletionMessageParam],
+    model: StreamingChatModel,
+    retrieval_ms: float,
+    started: float,
+) -> Iterator[str]:
+    """`sources`, then `token` pieces, then `done` with the checked answer; `error` on failure.
+
+    Citations are only checked in `done`: an [n] can be validated once the whole text exists.
+    """
+    yield sse("sources", {"sources": [s.model_dump() for s in to_sources(context)]})
+    llm_start = time.perf_counter()
+    first_token_ms: float | None = None
+    parts: list[str] = []
+    try:
+        for piece in model.stream(messages):
+            if first_token_ms is None:
+                first_token_ms = (time.perf_counter() - started) * 1000
+            parts.append(piece)
+            yield sse("token", {"text": piece})
+    except Exception as exc:
+        error = provider_error(exc)
+        logger.warning("stream failed (%s): %s", error.code, exc)
+        yield sse("error", error.model_dump())
+        return
+    llm_ms = (time.perf_counter() - llm_start) * 1000
+    timings = {
+        "retrieval": retrieval_ms,
+        "llm": llm_ms,
+        "first_token": first_token_ms or llm_ms,
+        "total": (time.perf_counter() - started) * 1000,
+    }
+    answer = finish(question, "".join(parts), context, timings)
+    cached = bool(getattr(model, "last_hit", False))
+    response = to_response(answer, doc_name, model.name, cached)
+    logger.info(
+        "answer doc=%s chars=%d cached=%s refused=%s first_token=%.0fms total=%.0fms",
+        doc_name,
+        len(question),
+        cached,
+        answer.refused,
+        timings["first_token"],
+        timings["total"],
+    )
+    yield sse("done", response.model_dump())

@@ -4,9 +4,9 @@ Internal types (Chunk, Answer) can change; these only change with an API version
 never breaks because of a refactor. Pages here are 1-based, as a reader sees them in the PDF.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class ApiModel(BaseModel):
@@ -34,3 +34,69 @@ class DocumentInfo(ApiModel):
 
 class Documents(ApiModel):
     documents: list[DocumentInfo]
+
+
+Question = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=3, max_length=1000),
+    Field(examples=["What was Microsoft's total cost of revenue in FY2016?"]),
+]
+
+
+class SearchRequest(ApiModel):
+    question: Question
+    doc_name: str | None = Field(
+        default=None, description="Limit the search to one filing; all filings if omitted"
+    )
+    limit: int = Field(default=10, ge=1, le=30)
+
+
+class AnswerRequest(ApiModel):
+    question: Question
+    doc_name: str = Field(
+        description="The filing to answer from (single-filing scope, as evaluated)",
+        examples=["MICROSOFT_2016_10K"],
+    )
+    k: int | None = Field(default=None, ge=1, le=20, description="Context chunks; default 8")
+
+
+class Source(ApiModel):
+    """One retrieved chunk; in an answer, `number` is what the [n] citations refer to."""
+
+    number: int
+    doc_name: str
+    page: int = Field(description="1-based page number, as shown in the PDF")
+    kind: Literal["text", "table"]
+    score: float
+    text: str = Field(description="The chunk text, cut to 600 characters")
+
+
+class SearchResponse(ApiModel):
+    hits: list[Source]
+    timings_ms: dict[str, float]
+
+
+class Citation(ApiModel):
+    number: int
+    doc_name: str
+    page: int = Field(description="1-based page number")
+
+
+class AnswerResponse(ApiModel):
+    question: str
+    doc_name: str
+    answer: str
+    citations: list[Citation]
+    invalid_citations: list[int] = Field(description="[n] numbers with no matching source")
+    refused: bool = Field(description="The model said the filing does not contain the answer")
+    sources: list[Source]
+    model: str
+    prompt_version: str
+    cached: bool
+    timings_ms: dict[str, float]
+
+
+class StreamError(ApiModel):
+    code: Literal["rate_limited", "provider_unavailable", "internal"]
+    message: str
+    retry_after_s: float | None = None

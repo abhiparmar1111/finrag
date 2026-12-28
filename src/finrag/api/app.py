@@ -7,15 +7,29 @@ Qdrant connection or model download happens until the server actually starts.
 """
 
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+import openai
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
-from finrag.api.schemas import DocumentInfo, Documents, Health, Readiness
+from finrag.api.answering import provider_error, stream_answer, to_response, to_sources
+from finrag.api.schemas import (
+    AnswerRequest,
+    AnswerResponse,
+    DocumentInfo,
+    Documents,
+    Health,
+    Readiness,
+    SearchRequest,
+    SearchResponse,
+    StreamError,
+)
 from finrag.api.services import Services, load_services
+from finrag.generation.answer import finish, prepare
 from finrag.ingest.enrich import filing_label
 from finrag.settings import get_settings
 
@@ -32,6 +46,30 @@ def services(request: Request) -> Services:
     """The Services built at startup."""
     built: Services = request.app.state.services
     return built
+
+
+def known_doc(svc: Services, doc_name: str | None) -> None:
+    """404 for a filing we do not have, before any retrieval or model call is spent on it."""
+    if doc_name is not None and doc_name not in svc.documents:
+        raise HTTPException(404, f"unknown doc_name {doc_name!r}; see /v1/documents")
+
+
+def http_error(error: StreamError) -> HTTPException:
+    """429 with Retry-After for provider limits, 503 when it is down, 500 otherwise."""
+    status = {"rate_limited": 429, "provider_unavailable": 503}.get(error.code, 500)
+    headers = {"Retry-After": str(round(error.retry_after_s))} if error.retry_after_s else None
+    return HTTPException(status, error.model_dump(), headers=headers)
+
+
+def rounded(timings: dict[str, float]) -> dict[str, float]:
+    return {name: round(ms, 1) for name, ms in timings.items()}
+
+
+ERRORS: dict[int | str, dict[str, object]] = {
+    404: {"description": "Unknown doc_name"},
+    429: {"description": "LLM provider rate limit; see Retry-After"},
+    503: {"description": "LLM provider unavailable"},
+}
 
 
 def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
@@ -87,6 +125,66 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
                 DocumentInfo(doc_name=name, company=company, filing=filing_label(name))
                 for name, company in sorted(svc.documents.items())
             ]
+        )
+
+    @app.post("/v1/search", response_model=SearchResponse, tags=["answers"])
+    def search(body: SearchRequest, request: Request) -> SearchResponse:
+        """Retrieval only: the ranked chunks the answer would be built from."""
+        svc = services(request)
+        known_doc(svc, body.doc_name)
+        result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
+        return SearchResponse(
+            hits=to_sources(result.hits[: body.limit]), timings_ms=rounded(result.timings_ms)
+        )
+
+    @app.post("/v1/answer", response_model=AnswerResponse, responses=ERRORS, tags=["answers"])
+    def answer(body: AnswerRequest, request: Request) -> AnswerResponse:
+        """A complete answer with checked, page-level citations."""
+        svc = services(request)
+        known_doc(svc, body.doc_name)
+        started = time.perf_counter()
+        result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
+        context, messages = prepare(body.question, result.hits, body.k or svc.k)
+        llm_start = time.perf_counter()
+        try:
+            raw = svc.model.complete(messages)
+        except openai.OpenAIError as exc:
+            raise http_error(provider_error(exc)) from exc
+        now = time.perf_counter()
+        timings = {
+            "retrieval": result.timings_ms["total"],
+            "llm": (now - llm_start) * 1000,
+            "total": (now - started) * 1000,
+        }
+        checked = finish(body.question, raw, context, timings)
+        cached = bool(getattr(svc.model, "last_hit", False))
+        return to_response(checked, body.doc_name, svc.model.name, cached)
+
+    @app.post(
+        "/v1/answer/stream",
+        responses={**ERRORS, 200: {"content": {"text/event-stream": {}}}},
+        tags=["answers"],
+    )
+    def answer_stream(body: AnswerRequest, request: Request) -> StreamingResponse:
+        """The same answer as Server-Sent Events: `sources`, `token`..., then `done` or `error`."""
+        svc = services(request)
+        known_doc(svc, body.doc_name)
+        started = time.perf_counter()
+        result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
+        context, messages = prepare(body.question, result.hits, body.k or svc.k)
+        events = stream_answer(
+            body.question,
+            body.doc_name,
+            context,
+            messages,
+            svc.model,
+            result.timings_ms["total"],
+            started,
+        )
+        return StreamingResponse(
+            events,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     return app

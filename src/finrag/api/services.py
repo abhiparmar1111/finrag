@@ -14,7 +14,7 @@ from finrag.generation.answer import build_chat_model
 from finrag.generation.llm import StreamingChatModel
 from finrag.generation.rate_limit import RateLimiter
 from finrag.indexing.qdrant_store import check_ready, open_client
-from finrag.retrieval.pipeline import RetrievalConfig, RetrievalResult, build_retriever
+from finrag.retrieval.pipeline import SETUPS, RetrievalConfig, RetrievalResult, build_retriever
 from finrag.settings import Settings
 
 
@@ -32,6 +32,8 @@ class Services:
 
     retriever: Searcher
     model: StreamingChatModel
+    config: RetrievalConfig  # the evaluated answer setup (ADR 0008: dense_rerank)
+    k: int  # context chunks per answer
     documents: dict[str, str]  # doc_name -> company
     collection: str
     count_points: Callable[[], int]  # raises if the collection cannot be searched
@@ -51,6 +53,8 @@ def load_services(settings: Settings) -> Services:
     return Services(
         retriever=retriever,
         model=model,
+        config=SETUPS[settings.answer_setup],
+        k=settings.answer_context_chunks,
         documents={doc.doc_name: doc.company for doc in documents},
         collection=settings.collection,
         count_points=lambda: check_ready(client, settings.collection),
