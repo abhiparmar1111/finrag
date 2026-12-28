@@ -10,11 +10,13 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 import openai
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from finrag.api.answering import (
     provider_error,
@@ -42,6 +44,19 @@ from finrag.settings import get_settings
 logger = logging.getLogger(__name__)
 
 API_VERSION = "1"
+STATIC_DIR = Path(__file__).parent / "static"
+
+# The page loads only its own files and talks only to this server. frame-ancestors lets a
+# Hugging Face Space show it in its iframe, and nothing else.
+PAGE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "img-src 'self' data:; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'self' https://huggingface.co https://*.hf.space"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 def _default_load() -> Services:
@@ -96,6 +111,14 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
         summary="Cited answers from SEC filings",
         lifespan=lifespan,
     )
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    index_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/", include_in_schema=False)
+    def index() -> HTMLResponse:
+        """The web page: pick a filing, ask, and watch the cited answer stream in."""
+        return HTMLResponse(index_html, headers=PAGE_HEADERS)
 
     @app.get("/health", response_model=Health, tags=["ops"])
     def health() -> Health:

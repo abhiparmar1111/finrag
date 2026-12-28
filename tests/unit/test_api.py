@@ -296,3 +296,18 @@ def test_openapi_lists_every_route(client: TestClient) -> None:
         "/v1/answer",
         "/v1/answer/stream",
     } <= paths
+
+
+def test_web_page_is_served_with_a_strict_content_security_policy(client: TestClient) -> None:
+    page = client.get("/")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert '<script src="/static/app.js"' in page.text
+    policy = page.headers["content-security-policy"]
+    assert "script-src 'self'" in policy and "unsafe-inline" not in policy
+
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+    assert "innerHTML" not in script.text  # model text is never inserted as HTML
+    assert client.get("/static/style.css").status_code == 200
