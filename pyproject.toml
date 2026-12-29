@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
     "httpx>=0.28.1",
+    "mcp>=2.3,<3",
     "openai>=3.76.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
@@ -59,6 +60,7 @@ filterwarnings = [
     # Accepted: payload indexes are created for server deployments; local mode ignores them.
     "ignore:Payload indexes have no effect in the local Qdrant:UserWarning",
 ]
+pythonpath = ["tests"]
 
 [tool.mypy]
 python_version = "3.12"

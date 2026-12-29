@@ -1,6 +1,7 @@
 """Chat models: a small Protocol, and a client for any provider with an OpenAI-compatible API."""
 
-from typing import Protocol
+from collections.abc import Iterator
+from typing import Any, Protocol
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -22,6 +23,26 @@ class ChatModel(Protocol):
         ...
 
 
+class StreamingChatModel(ChatModel, Protocol):
+    """A ChatModel that can also return its reply piece by piece as it is generated."""
+
+    def stream(self, messages: list[ChatCompletionMessageParam]) -> Iterator[str]:
+        """Yield the reply in pieces; raise on failure, including an empty reply."""
+        ...
+
+
+def usage_tokens(chunk: Any) -> int | None:
+    """Total tokens from a stream chunk: OpenAI puts usage on the chunk, Groq in `x_groq`."""
+    usage = getattr(chunk, "usage", None)
+    if usage is None:
+        extra = getattr(chunk, "model_extra", None) or {}
+        usage = (extra.get("x_groq") or {}).get("usage")
+    if usage is None:
+        return None
+    total = usage.get("total_tokens") if isinstance(usage, dict) else usage.total_tokens
+    return int(total) if total is not None else None
+
+
 class OpenAICompatible:
     """OpenAI's SDK pointed at any compatible provider through `base_url`."""
 
@@ -36,13 +57,13 @@ class OpenAICompatible:
     ) -> None:
         self.name = model
         self.temperature = temperature
+        self.last_tokens: int | None = None
         self._client = OpenAI(
             base_url=base_url,
             api_key=api_key.get_secret_value(),
             timeout=timeout_s,
             max_retries=max_retries,
         )
-        self.last_tokens: int | None = None
 
     @property
     def params(self) -> dict[str, object]:
@@ -57,3 +78,23 @@ class OpenAICompatible:
         if not content:
             raise RuntimeError(f"{self.name} returned an empty reply")
         return content
+
+    def stream(self, messages: list[ChatCompletionMessageParam]) -> Iterator[str]:
+        self.last_tokens = None
+        chunks = self._client.chat.completions.create(
+            model=self.name,
+            messages=messages,
+            temperature=self.temperature,
+            stream=True,
+            stream_options={"include_usage": True},  # a last chunk carries the token count
+        )
+        produced = False
+        for chunk in chunks:
+            tokens = usage_tokens(chunk)
+            if tokens is not None:
+                self.last_tokens = tokens
+            if chunk.choices and chunk.choices[0].delta.content:
+                produced = True
+                yield chunk.choices[0].delta.content
+        if not produced:
+            raise RuntimeError(f"{self.name} returned an empty reply")

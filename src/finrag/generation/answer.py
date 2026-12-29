@@ -4,6 +4,8 @@ import re
 import time
 from dataclasses import dataclass, replace
 
+from openai.types.chat import ChatCompletionMessageParam
+
 from finrag.generation.cache import CachedModel, DiskCache
 from finrag.generation.llm import ChatModel, OpenAICompatible
 from finrag.generation.prompt import NOT_FOUND, build_messages, context_blocks
@@ -65,14 +67,23 @@ def is_refusal(text: str) -> bool:
     return text.strip().startswith(NOT_FOUND.rstrip("."))
 
 
-def generate(question: str, hits: list[SearchHit], model: ChatModel, k: int) -> Answer:
-    """Ask the model with the top k hits as context and check its citations."""
+def prepare(
+    question: str, hits: list[SearchHit], k: int
+) -> tuple[list[SearchHit], list[ChatCompletionMessageParam]]:
+    """The top k hits as numbered context, and the messages that ask the model about them."""
     context = hits[:k]
-    messages = build_messages(question, context_blocks(context, k))
-    start = time.perf_counter()
-    raw = model.complete(messages)
+    return context, build_messages(question, context_blocks(context, k))
+
+
+def finish(
+    question: str, raw: str, context: list[SearchHit], timings_ms: dict[str, float]
+) -> Answer:
+    """Turn the model's raw reply into an Answer: normalise and check citations, detect refusal.
+
+    Shared by the batch path (`generate`) and the API's streaming path, so both apply exactly
+    the same rules.
+    """
     text = normalize_citations(raw)
-    llm_ms = (time.perf_counter() - start) * 1000
     citations, invalid = parse_citations(text, context)
     return Answer(
         question=question,
@@ -81,9 +92,18 @@ def generate(question: str, hits: list[SearchHit], model: ChatModel, k: int) -> 
         invalid_citations=invalid,
         refused=is_refusal(text),
         context=context,
-        timings_ms={"llm": llm_ms},
+        timings_ms=timings_ms,
         reformatted_citations=len(_LENTICULAR_RE.findall(raw)),
     )
+
+
+def generate(question: str, hits: list[SearchHit], model: ChatModel, k: int) -> Answer:
+    """Ask the model with the top k hits as context and check its citations."""
+    context, messages = prepare(question, hits, k)
+    start = time.perf_counter()
+    raw = model.complete(messages)
+    llm_ms = (time.perf_counter() - start) * 1000
+    return finish(question, raw, context, {"llm": llm_ms})
 
 
 def answer_question(
