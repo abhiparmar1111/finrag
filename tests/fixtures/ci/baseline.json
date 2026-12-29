@@ -1,0 +1,10 @@
+{
+  "dense": {
+    "mrr_at_10": 0.55,
+    "recall_at_5": 0.95
+  },
+  "dense_rerank": {
+    "mrr_at_10": 0.7583,
+    "recall_at_5": 0.85
+  }
+}
