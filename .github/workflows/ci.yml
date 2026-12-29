@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Settings require an LLM endpoint to load; unit tests never call it.
+  # Settings require an LLM endpoint to load; nothing in CI calls it.
   FINRAG_LLM_BASE_URL: http://llm.invalid/v1
   FINRAG_LLM_MODEL: ci-dummy
   FINRAG_LLM_API_KEY: ci-dummy
@@ -38,3 +38,25 @@ jobs:
         run: uv run mypy
       - name: Unit tests
         run: uv run pytest -q
+
+  retrieval:
+    name: Retrieval regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FASTEMBED_CACHE_PATH: /home/runner/.cache/fastembed
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: Cache embedding and reranker models
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/fastembed
+          key: fastembed-${{ hashFiles('src/finrag/settings.py') }}
+      - name: Evaluate retrieval on the fixture against the baseline
+        run: uv run python -m finrag.evaluation.ci_eval
