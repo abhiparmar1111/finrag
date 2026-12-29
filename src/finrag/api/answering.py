@@ -10,11 +10,19 @@ from collections.abc import Iterator
 
 import openai
 
-from finrag.api.schemas import AnswerResponse, Citation, SearchResponse, Source, StreamError
+from finrag.api.schemas import (
+    AnswerResponse,
+    Citation,
+    Figure,
+    SearchResponse,
+    Source,
+    StreamError,
+)
 from finrag.api.services import Services
 from finrag.generation.answer import Answer, finish, prepare
 from finrag.generation.llm import StreamingChatModel
 from finrag.generation.prompt import PROMPT_VERSION, display_page
+from finrag.generation.support import check_support
 from finrag.schemas import SearchHit
 
 logger = logging.getLogger(__name__)
@@ -56,6 +64,11 @@ def to_sources(hits: list[SearchHit]) -> list[Source]:
 
 
 def to_response(answer: Answer, doc_name: str, model: str, cached: bool) -> AnswerResponse:
+    support = check_support(
+        answer.text,
+        {i: hit.chunk.text for i, hit in enumerate(answer.context, start=1)},
+        cited={c.number for c in answer.citations},
+    )
     return AnswerResponse(
         question=answer.question,
         doc_name=doc_name,
@@ -65,6 +78,10 @@ def to_response(answer: Answer, doc_name: str, model: str, cached: bool) -> Answ
             for c in answer.citations
         ],
         invalid_citations=answer.invalid_citations,
+        figures=[
+            Figure(text=f.text, status=f.status, sources=list(f.sources)) for f in support.figures
+        ],
+        support=None if support.cited_share is None else round(support.cited_share, 3),
         refused=answer.refused,
         sources=to_sources(answer.context),
         model=model,
@@ -174,11 +191,13 @@ def stream_answer(
     cached = bool(getattr(model, "last_hit", False))
     response = to_response(answer, doc_name, model.name, cached)
     logger.info(
-        "answer doc=%s chars=%d cached=%s refused=%s wait=%.0fms first_token=%.0fms total=%.0fms",
+        "answer doc=%s chars=%d cached=%s refused=%s support=%s wait=%.0fms first_token=%.0fms "
+        "total=%.0fms",
         doc_name,
         len(question),
         cached,
         answer.refused,
+        response.support,
         timings["rate_limit_wait"],
         timings["first_token"],
         timings["total"],

@@ -100,8 +100,25 @@ function renderSources(sources) {
   $("sources-section").hidden = sources.length === 0;
 }
 
+const FIGURE_LABELS = {
+  cited: (f) => `✓ ${f.text} on cited source ${f.sources.join(", ")}`,
+  other_source: (f) => `⚠ ${f.text} only on uncited source ${f.sources.join(", ")}`,
+  not_found: (f) => `? ${f.text} not on these pages (may be calculated)`,
+};
+
+function renderFigures(figures) {
+  const items = figures.map((figure) => {
+    const item = document.createElement("li");
+    item.className = figure.status;
+    item.textContent = FIGURE_LABELS[figure.status](figure);
+    return item;
+  });
+  $("figures").replaceChildren(...items);
+}
+
 function finish(done) {
   renderAnswer(done.answer, done.sources.length);
+  renderFigures(done.figures);
   for (const citation of done.citations) {
     $(`source-${citation.number}`)?.classList.add("cited");
   }
@@ -117,6 +134,7 @@ function finish(done) {
     t.rate_limit_wait > 50 ? `rate-limit wait ${seconds(t.rate_limit_wait)}` : null,
     `first token ${seconds(t.first_token)}`,
     `total ${seconds(t.total)}`,
+    done.support === null ? null : `figures on cited pages ${Math.round(done.support * 100)}%`,
     done.cached ? "cached" : null,
     `${done.model}, prompt ${done.prompt_version}`,
   ];
@@ -171,6 +189,7 @@ async function ask(event) {
 
   $("result").hidden = false;
   $("answer").replaceChildren();
+  $("figures").replaceChildren();
   $("notes").textContent = "";
   $("timings").textContent = "";
   renderSources([]);

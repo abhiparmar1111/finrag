@@ -28,3 +28,9 @@ button:disabled { opacity: .5; cursor: default; }
 .meta strong { color: var(--fg); }
 .snippet { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px;
            max-height: 12em; overflow-y: auto; }
+#figures { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px;
+           font-size: 14px; }
+#figures li { padding: 2px 8px; border-radius: 12px; border: 1px solid var(--line); }
+#figures li.cited { border-color: #2e7d32; color: #2e7d32; }
+#figures li.other_source { border-color: var(--warn); color: var(--warn); }
+#figures li.not_found { color: var(--muted); }

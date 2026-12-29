@@ -82,12 +82,27 @@ class Citation(ApiModel):
     page: int = Field(description="1-based page number")
 
 
+class Figure(ApiModel):
+    """One figure from the answer, checked against the sources' text by value."""
+
+    text: str = Field(description="As written in the answer")
+    status: Literal["cited", "other_source", "not_found"] = Field(
+        description="cited: on a cited source; other_source: only on an uncited source; "
+        "not_found: on no source (usually calculated, so check by hand)"
+    )
+    sources: list[int] = Field(description="Numbers of the sources whose text contains it")
+
+
 class AnswerResponse(ApiModel):
     question: str
     doc_name: str
     answer: str
     citations: list[Citation]
     invalid_citations: list[int] = Field(description="[n] numbers with no matching source")
+    figures: list[Figure]
+    support: float | None = Field(
+        description="Share of the answer's figures found on a cited source; None if it has none"
+    )
     refused: bool = Field(description="The model said the filing does not contain the answer")
     sources: list[Source]
     model: str

@@ -92,6 +92,8 @@ def test_answer_normalises_and_checks_citations(client: TestClient) -> None:
     assert body["answer"] == "Total cost of revenue was $32,780 million [1] [9]."
     assert body["citations"] == [{"number": 1, "doc_name": DOC, "page": 52}]
     assert body["invalid_citations"] == [9]
+    assert body["figures"] == [{"text": "32,780", "status": "cited", "sources": [1]}]
+    assert body["support"] == 1.0
     assert body["refused"] is False
     assert body["model"] == "fake-model"
     assert set(body["timings_ms"]) == {"retrieval", "rate_limit_wait", "llm", "total"}
