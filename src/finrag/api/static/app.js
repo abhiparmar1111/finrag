@@ -196,11 +196,7 @@ async function ask(event) {
   $("submit").disabled = true;
   $("stop").hidden = false;
   setStatus("Searching the filing…");
-  const slow = setTimeout(() => {
-    if (!firstToken) {
-      setStatus("Waiting for the language model (free tier: about one answer a minute)…");
-    }
-  }, SLOW_MS);
+  let slow = null;
 
   try {
     const response = await fetch("/v1/answer/stream", {
@@ -217,8 +213,19 @@ async function ask(event) {
       if (name === "sources") {
         sourceCount = data.sources.length;
         renderSources(data.sources);
-        setStatus("Generating the answer…");
+        // After the sources, the time goes to our rate-limit queue and the model's reasoning;
+        // it writes the answer itself in well under a second.
+        setStatus("Sources found. The model is reading them and reasoning before it writes…");
+        slow = setTimeout(() => {
+          if (!firstToken) {
+            setStatus(
+              "Still waiting for the language model: on the free tier it can answer about " +
+                "one question a minute.",
+            );
+          }
+        }, SLOW_MS);
       } else if (name === "token") {
+        if (!firstToken) setStatus("Writing…");
         firstToken = true;
         text += data.text;
         renderAnswer(text, sourceCount);
