@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from finrag.api.limits import DemoLimits
 from finrag.evaluation.download import DOCUMENTS_FILE
 from finrag.evaluation.financebench import load_documents
 from finrag.generation.answer import build_chat_model
@@ -38,6 +39,7 @@ class Services:
     collection: str
     count_points: Callable[[], int]  # raises if the collection cannot be searched
     close: Callable[[], None] = field(default=lambda: None)
+    limits: DemoLimits | None = None  # set only for the public demo
 
 
 def load_services(settings: Settings) -> Services:
@@ -59,4 +61,15 @@ def load_services(settings: Settings) -> Services:
         collection=settings.collection,
         count_points=lambda: check_ready(client, settings.collection),
         close=client.close,
+        limits=demo_limits(settings),
+    )
+
+
+def demo_limits(settings: Settings) -> DemoLimits | None:
+    """The public demo's limits, or None when both are 0 (the default everywhere else)."""
+    if not (settings.demo_requests_per_minute or settings.demo_answers_per_day):
+        return None
+    return DemoLimits(
+        per_client_per_minute=settings.demo_requests_per_minute,
+        answers_per_day=settings.demo_answers_per_day,
     )

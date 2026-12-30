@@ -57,3 +57,18 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
 
 CMD ["uvicorn", "finrag.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+
+# ---- demo: the runtime plus the local-mode index and filing list, for a host with no Qdrant ----
+#   scripts/stage_demo_data.sh ../finrag/data
+#   docker build --target demo --build-context demo_data=build/demo-data -t finrag-demo .
+FROM runtime AS demo
+COPY --from=demo_data --chown=app:app qdrant /app/data/qdrant
+COPY --from=demo_data --chown=app:app raw /app/data/raw
+# With FINRAG_QDRANT_URL unset, open_client serves the baked-in index in local mode.
+# The limits protect a public URL; a deployment can override them.
+ENV FINRAG_DEMO_REQUESTS_PER_MINUTE=5 \
+    FINRAG_DEMO_ANSWERS_PER_DAY=100
+# Cloud Run's front end sets X-Forwarded-For; trusting it makes request.client the visitor,
+# which the per-visitor limit needs. Only Google's front end can reach the container there.
+CMD ["uvicorn", "finrag.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
+     "--proxy-headers", "--forwarded-allow-ips=*"]

@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from finrag.api import answering
 from finrag.api.answering import provider_error, stream_answer
+from finrag.api.limits import Refusal
 from finrag.api.schemas import (
     AnswerRequest,
     AnswerResponse,
@@ -72,6 +73,25 @@ def known_doc(svc: Services, doc_name: str | None) -> None:
         raise HTTPException(404, f"unknown doc_name {doc_name!r}; see /v1/documents") from None
 
 
+def client_of(request: Request) -> str:
+    """The caller's address; behind Cloud Run this needs uvicorn's --proxy-headers."""
+    return request.client.host if request.client else "unknown"
+
+
+def admit(svc: Services, request: Request, is_answer: bool) -> None:
+    """429 when the public demo's limits refuse the request; nothing happens when they are off."""
+    if svc.limits is None:
+        return
+    refusal: Refusal | None = svc.limits.check(client_of(request), is_answer)
+    if refusal is not None:
+        error = StreamError(
+            code="demo_limit", message=refusal.message, retry_after_s=refusal.retry_after_s
+        )
+        raise HTTPException(
+            429, error.model_dump(), headers={"Retry-After": str(round(error.retry_after_s or 1))}
+        )
+
+
 def http_error(error: StreamError) -> HTTPException:
     """429 with Retry-After for provider limits, 503 when it is down, 500 otherwise."""
     status = {"rate_limited": 429, "provider_unavailable": 503}.get(error.code, 500)
@@ -85,7 +105,7 @@ def rounded(timings: dict[str, float]) -> dict[str, float]:
 
 ERRORS: dict[int | str, dict[str, object]] = {
     404: {"description": "Unknown doc_name"},
-    429: {"description": "LLM provider rate limit; see Retry-After"},
+    429: {"description": "Demo limit or LLM provider rate limit; see Retry-After"},
     503: {"description": "LLM provider unavailable"},
 }
 
@@ -153,11 +173,12 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
             ]
         )
 
-    @app.post("/v1/search", response_model=SearchResponse, tags=["answers"])
+    @app.post("/v1/search", response_model=SearchResponse, responses=ERRORS, tags=["answers"])
     def search(body: SearchRequest, request: Request) -> SearchResponse:
         """Retrieval only: the ranked chunks the answer would be built from."""
         svc = services(request)
         known_doc(svc, body.doc_name)
+        admit(svc, request, is_answer=False)
         return answering.search(svc, body.question, body.doc_name, body.limit)
 
     @app.post("/v1/answer", response_model=AnswerResponse, responses=ERRORS, tags=["answers"])
@@ -165,6 +186,7 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
         """A complete answer with checked, page-level citations."""
         svc = services(request)
         known_doc(svc, body.doc_name)
+        admit(svc, request, is_answer=True)
         try:
             return answering.answer(svc, body.question, body.doc_name, body.k)
         except openai.OpenAIError as exc:
@@ -179,6 +201,7 @@ def create_app(load: Callable[[], Services] = _default_load) -> FastAPI:
         """The same answer as Server-Sent Events: `sources`, `token`..., then `done` or `error`."""
         svc = services(request)
         known_doc(svc, body.doc_name)
+        admit(svc, request, is_answer=True)
         started = time.perf_counter()
         result = svc.retriever.search(body.question, svc.config, doc_name=body.doc_name)
         context, messages = prepare(body.question, result.hits, body.k or svc.k)

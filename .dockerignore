@@ -7,6 +7,7 @@
 # Data, results and the index live outside the image (volumes, or built at startup).
 data/
 results/
+build/
 *.log
 
 # Local tooling and caches.
