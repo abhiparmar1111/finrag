@@ -1,3 +1,5 @@
+name: finrag
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.20.0
@@ -8,5 +10,25 @@ services:
       - qdrant_storage:/qdrant/storage
     restart: unless-stopped
 
+  api:
+    profiles: ["api"]
+    build: .
+    image: finrag-api:dev
+    env_file: .env
+    environment:
+      # These win over .env: inside the container, Qdrant and the data have other addresses.
+      FINRAG_QDRANT_URL: http://qdrant:6333
+      FINRAG_DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # The filing list, read-only. ${FINRAG_DATA_DIR} here is the host path from .env.
+      - ${FINRAG_DATA_DIR:-./data}/raw/financebench:/app/data/raw/financebench:ro
+      # The demo's own LLM reply cache, kept apart from the evaluation cache.
+      - api_cache:/app/data/cache
+    depends_on:
+      - qdrant
+
 volumes:
   qdrant_storage:
+  api_cache:

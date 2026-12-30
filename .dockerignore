@@ -1,0 +1,26 @@
+# Only what the image build needs goes to the Docker daemon.
+# Secrets: never in the build context, so they can never end up in a layer.
+.env
+.env.*
+!.env.example
+
+# Data, results and the index live outside the image (volumes, or built at startup).
+data/
+results/
+*.log
+
+# Local tooling and caches.
+.git/
+.github/
+.venv/
+**/__pycache__/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Not needed to build or run the service.
+tests/
+docs/
+notebooks/
