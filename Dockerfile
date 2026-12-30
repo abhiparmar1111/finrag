@@ -35,6 +35,7 @@ RUN --mount=type=cache,target=/root/.cache/fastembed \
     && cp -a /root/.cache/fastembed /opt/models
 
 # ---- runtime: the interpreter, the virtual environment and the models; nothing else ----
+# HF_HUB_OFFLINE: the image never downloads models; a missing one fails loudly at startup.
 FROM ${PYTHON_IMAGE} AS runtime
 RUN groupadd --system app && useradd --system --gid app --home-dir /app --no-create-home app \
     && mkdir -p /app/data/cache \
@@ -45,6 +46,7 @@ COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     FASTEMBED_CACHE_PATH=/opt/models \
+    HF_HUB_OFFLINE=1 \
     FINRAG_DATA_DIR=/app/data
 WORKDIR /app
 USER app
