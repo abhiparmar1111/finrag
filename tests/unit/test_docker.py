@@ -12,7 +12,7 @@ def lines(name: str) -> list[str]:
 
 def test_secrets_and_data_never_enter_the_build_context() -> None:
     ignored = lines(".dockerignore")
-    for pattern in (".env", ".env.*", "data/", "results/", ".git/"):
+    for pattern in (".env", ".env.*", "data/", "results/", "build/", ".git/"):
         assert pattern in ignored
 
 

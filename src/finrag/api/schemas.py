@@ -112,6 +112,6 @@ class AnswerResponse(ApiModel):
 
 
 class StreamError(ApiModel):
-    code: Literal["rate_limited", "provider_unavailable", "internal"]
+    code: Literal["rate_limited", "provider_unavailable", "internal", "demo_limit"]
     message: str
     retry_after_s: float | None = None

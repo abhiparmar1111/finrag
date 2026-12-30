@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     judge_rpm: int = Field(default=10, gt=0)
     judge_tpm: int = Field(default=8000, gt=0)
 
+    demo_requests_per_minute: int = Field(default=0, ge=0)
+    demo_answers_per_day: int = Field(default=0, ge=0)
+
 
 @lru_cache
 def get_settings() -> Settings:
