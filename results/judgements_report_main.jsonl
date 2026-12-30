@@ -344,3 +344,5 @@
 {"question_id":"financebench_id_00302","scope":"single","setup":"hybrid_rerank_table","k":8,"verdict":"refused","reason":"refusal detected by code","judge_model":"qwen/qwen3.8-27b","judge_version":"v2"}
 {"question_id":"financebench_id_00702","scope":"single","setup":"dense","k":8,"verdict":"incorrect","reason":"The answer cites asset impairments and legal matters as the drivers, whereas the reference identifies the gain on the completion of the Consumer Healthcare JV Transaction as the specific event.","judge_model":"qwen/qwen3.8-27b","judge_version":"v2"}
 {"question_id":"financebench_id_00702","scope":"single","setup":"dense_rerank","k":8,"verdict":"refused","reason":"refusal detected by code","judge_model":"qwen/qwen3.8-27b","judge_version":"v2"}
+{"question_id":"financebench_id_00702","scope":"single","setup":"hybrid_rerank","k":8,"verdict":"refused","reason":"refusal detected by code","judge_model":"qwen/qwen3.8-27b","judge_version":"v2"}
+{"question_id":"financebench_id_00702","scope":"single","setup":"hybrid_rerank_table","k":8,"verdict":"refused","reason":"refusal detected by code","judge_model":"qwen/qwen3.8-27b","judge_version":"v2"}
