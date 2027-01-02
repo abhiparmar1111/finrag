@@ -119,6 +119,20 @@ def compare_rows(
     return comparisons
 
 
+def against_rows(
+    rows: list[dict[str, str]], other: list[dict[str, str]], other_run: str
+) -> tuple[list[dict[str, str]], tuple[tuple[str, str], ...]]:
+    """Rows of both runs, the other run's setups renamed 'setup@run', and one pair per setup
+    that both runs have: (setup, setup@other_run). Used to compare two indexes or configs."""
+    renamed = [{**row, "setup": f"{row['setup']}@{other_run}"} for row in other]
+    ours = {row["setup"] for row in rows}
+    theirs = {row["setup"] for row in other}
+    shared = sorted(ours & theirs)
+    if not shared:
+        raise ValueError(f"no setup is in both runs: {sorted(ours)} vs {sorted(theirs)}")
+    return [*rows, *renamed], tuple((setup, f"{setup}@{other_run}") for setup in shared)
+
+
 def parse_pair(text: str) -> tuple[str, str]:
     """'dense_rerank:dense' -> ('dense_rerank', 'dense')."""
     a, sep, b = text.partition(":")
@@ -175,6 +189,11 @@ def main(argv: list[str] | None = None) -> None:
         help="setup pairs to compare (default: the baseline pairs)",
     )
     parser.add_argument(
+        "--against",
+        metavar="RUN",
+        help="compare each setup with the same setup in another run (replaces --pairs)",
+    )
+    parser.add_argument(
         "--subset",
         choices=("all", "numeric"),
         default="all",
@@ -189,6 +208,16 @@ def main(argv: list[str] | None = None) -> None:
         raise FileNotFoundError(f"Evaluation CSV not found: {input_path}")
 
     rows = read_rows(input_path)
+    pairs = tuple(args.pairs)
+    data_commit = run_commit(args.run)
+    run_name = args.run
+    if args.against:
+        other_path = RESULTS_DIR / f"retrieval_{args.against}_per_question.csv"
+        if not other_path.exists():
+            raise FileNotFoundError(f"Evaluation CSV not found: {other_path}")
+        rows, pairs = against_rows(rows, read_rows(other_path), args.against)
+        data_commit = f"{data_commit}` vs `{run_commit(args.against)}"
+        run_name = f"{args.run} vs {args.against}"
 
     if args.subset == "numeric":
         if not rows or "numeric" not in rows[0]:
@@ -200,21 +229,21 @@ def main(argv: list[str] | None = None) -> None:
             raise ValueError(f"No numeric questions found in {input_path}")
 
     groups = group_metrics(rows)
-    comparisons = compare_rows(groups, pairs=tuple(args.pairs))
+    comparisons = compare_rows(groups, pairs=pairs)
 
-    data_commit = run_commit(args.run)
     comparison_commit = git_revision()
 
     markdown = render_markdown(
         comparisons,
         data_commit,
         comparison_commit,
-        args.run,
+        run_name,
         args.subset,
     )
 
     suffix = "" if args.subset == "all" else f"_{args.subset}"
-    output_path = RESULTS_DIR / f"retrieval_{args.run}_comparisons{suffix}.md"
+    versus = f"_vs_{args.against}" if args.against else ""
+    output_path = RESULTS_DIR / f"retrieval_{args.run}{versus}_comparisons{suffix}.md"
 
     output_path.write_text(markdown, encoding="utf-8")
 

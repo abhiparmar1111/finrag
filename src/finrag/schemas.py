@@ -45,6 +45,10 @@ class Chunk(BaseModel):
     kind: ChunkKind
     text: str
     n_tokens: int = Field(gt=0)
+    context: str = Field(
+        default="",
+        description="Retrieval header (filing, section, units); empty for v1 chunks (ADR 0012)",
+    )
 
 
 class SearchHit(BaseModel):

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     min_chunk_tokens: int = Field(default=10, ge=1)
 
     collection: str = "finrag_chunks"
+    chunks_file: str = "chunks.jsonl"
     embed_header: bool = True
 
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
@@ -52,6 +53,9 @@ class Settings(BaseSettings):
     judge_api_key: SecretStr | None = None
     judge_rpm: int = Field(default=10, gt=0)
     judge_tpm: int = Field(default=8000, gt=0)
+
+    demo_requests_per_minute: int = Field(default=0, ge=0)
+    demo_answers_per_day: int = Field(default=0, ge=0)
 
 
 @lru_cache
